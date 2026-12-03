@@ -11,6 +11,7 @@ enum Smoke {
         do {
             let id = try Core.callObject("new_identity")
             let fp = try Core.callObject("fingerprint", ["spki": id["root_spki"] as? String ?? ""])
+            print("smoke: account_id  \(id["account_id"] as? String ?? "?")")
             print("smoke: fingerprint \(fp["fingerprint"] as? String ?? "MISSING")")
         } catch { print("smoke: fingerprint failed: \(error)") }
         var checks = 0
@@ -69,6 +70,24 @@ enum Smoke {
             // address — A's own address is only the envelope's "to".
             let back = a.vault.conversations[addrB]?.messages.last
             check("A read B's reply", back?.text == "hello back" && back?.from != "me")
+
+            // Live delivery (§15.6): B listens on the stream; A's letter
+            // arrives without any fetch call.
+            b.startStream()
+            try await Task.sleep(nanoseconds: 1_500_000_000) // the subscribe lands
+            await a.send(to: addrB, "live delivery probe")
+            if a.vault.conversations[addrB]?.messages.last(where: { $0.text == "live delivery probe" })?.state != "sent" {
+                print("    live send state: \(a.vault.conversations[addrB]?.messages.last?.state ?? "?") err: \(a.lastSendError ?? "?")")
+            }
+            var live: Message? = nil
+            for _ in 0..<20 {
+                try await Task.sleep(nanoseconds: 500_000_000)
+                live = b.vault.conversations[addrA]?.messages.last(where: { $0.text == "live delivery probe" })
+                if live != nil { break }
+            }
+            if live == nil { print("    receive error: \(b.lastReceiveError ?? "?")") }
+            check("B received the letter live, no fetch", live != nil)
+            b.stopStream()
         } catch {
             print("smoke failed: \(error.localizedDescription)")
             return 1
