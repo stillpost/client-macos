@@ -16,6 +16,10 @@ struct OnboardingView: View {
     @State private var error = ""
     @State private var linking = false
     @State private var pairCode = ""
+    @State private var showing = false
+    @State private var shown: AppModel.PairingSession?
+    @State private var waitingStep = ""
+    @State private var confirmAccount: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -120,29 +124,89 @@ struct OnboardingView: View {
                             Text("Already have an account?").font(.headline).foregroundColor(theme.text)
                             Text("Open Stillpost on a device that holds it, go to Settings → Devices → Add a device, and type the code it shows. A Mac shows its own QR once it holds an account — phones do the scanning.")
                                 .font(.caption).foregroundColor(theme.secondary)
-                            HStack {
-                                TextField("Pairing code", text: $pairCode, prompt: Text("XXXX-XXXX-XXXX"))
-                                    .textFieldStyle(.plain)
-                                    .foregroundColor(theme.text)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
-                                    .background(theme.field)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                                Button(linking ? "Linking…" : "Link") {
+                            if !showing && confirmAccount == nil {
+                                HStack {
+                                    TextField("Pairing code", text: $pairCode, prompt: Text("XXXX-XXXX-XXXX"))
+                                        .textFieldStyle(.plain)
+                                        .foregroundColor(theme.text)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 8)
+                                        .background(theme.field)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    Button(linking ? "Linking…" : "Link") {
+                                        Task { await linkTyped() }
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(theme.accent)
+                                    .foregroundColor(.white)
+                                    .disabled(busy || pairCode.isEmpty)
+                                }
+                                // A laptop shows its own code; the device
+                                // holding the account scans or types it.
+                                Button("Show a code instead…") {
                                     Task {
-                                        busy = true; error = ""; linking = true
+                                        error = ""
                                         do {
-                                            let probe = try await model.linkProbe(hostInput: foundHost, code: pairCode)
-                                            try await model.linkComplete(probe) { stepText = $0 }
-                                            stepText = ""
+                                            shown = try model.pairingStartLocal()
+                                            showing = true
+                                            await pollShown()
                                         } catch let err { self.error = errorText(err) }
-                                        busy = false; linking = false
                                     }
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .tint(theme.accent)
-                                .foregroundColor(.white)
-                                .disabled(busy || pairCode.isEmpty)
+                                .buttonStyle(.bordered)
+                                .disabled(busy)
+                            } else if let s = shown, confirmAccount == nil {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("Show this to your other device").font(.headline).foregroundColor(theme.text)
+                                    Text("On the device holding the account, choose Add a device, then Scan the new device's code — or type this code there.")
+                                        .font(.caption).foregroundColor(theme.secondary)
+                                    HStack(alignment: .top, spacing: 16) {
+                                        QRCodeView(text: "stillpost://pair?host=\(foundHost)&code=\(s.code)")
+                                        Text(s.code)
+                                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                                            .foregroundColor(theme.accent)
+                                            .textSelection(.enabled)
+                                            .padding(10)
+                                            .background(theme.field)
+                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    }
+                                    HStack(spacing: 6) {
+                                        ProgressView().controlSize(.small)
+                                        Text(waitingStep.isEmpty ? "Waiting for \(foundHost)…" : waitingStep)
+                                            .font(.callout).foregroundColor(theme.secondary)
+                                    }
+                                    Button("Cancel") {
+                                        showing = false
+                                        shown = nil
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
+                            } else if let account = confirmAccount {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("Join this account?").font(.headline).foregroundColor(theme.text)
+                                    Text(account).font(.system(size: 13, design: .monospaced)).foregroundColor(theme.text)
+                                    Text("The account keys arrive sealed to this device; the relay can't read them.")
+                                        .font(.caption).foregroundColor(theme.secondary)
+                                    HStack {
+                                        Button(linking ? "Joining…" : "Join") {
+                                            Task {
+                                                linking = true; error = ""
+                                                do {
+                                                    guard let p = pendingProbe else { throw RelayError.unreachable("The pairing session expired. Start again.") }
+                                                    try await model.linkComplete(p) { stepText = $0 }
+                                                    stepText = ""
+                                                } catch let err { self.error = errorText(err) }
+                                                linking = false
+                                            }
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                        .tint(theme.accent)
+                                        .foregroundColor(.white)
+                                        .disabled(linking)
+                                        Button("Cancel") { confirmAccount = nil; shown = nil; showing = false }
+                                            .disabled(linking)
+                                    }
+                                }
                             }
                         }
                     } else {
@@ -167,6 +231,45 @@ struct OnboardingView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: model.pendingPair) { _, intent in
             if intent != nil { Task { await acceptIntent() } }
+        }
+    }
+
+    @State private var pendingProbe: AppModel.LinkProbe?
+
+    private func linkTyped() async {
+        busy = true; error = ""; linking = true
+        do {
+            let probe = try await model.linkProbe(hostInput: foundHost, code: pairCode)
+            pendingProbe = probe
+            let u = probe.account["username"] as? String ?? ""
+            confirmAccount = "\(u)@\(probe.host)"
+        } catch let err { self.error = errorText(err) }
+        busy = false; linking = false
+    }
+
+    /// Polls the shown code's beacon until the holder answers, then
+    /// lands on the confirm step (same shape as the web's flow).
+    private func pollShown() async {
+        guard let s = shown else { return }
+        waitingStep = ""
+        for _ in 0..<240 {
+            if !showing { return }
+            do {
+                let probe = try await model.linkProbe(hostInput: foundHost, code: s.code)
+                await MainActor.run {
+                    pendingProbe = probe
+                    let u = probe.account["username"] as? String ?? ""
+                    confirmAccount = "\(u)@\(probe.host)"
+                    showing = false
+                }
+                return
+            } catch {
+                await MainActor.run { waitingStep = "Waiting for \(foundHost)…" }
+            }
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+        }
+        await MainActor.run {
+            if showing { error = "No device answered in ten minutes. Cancel and start again." ; showing = false }
         }
     }
 
