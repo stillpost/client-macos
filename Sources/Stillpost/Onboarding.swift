@@ -16,7 +16,6 @@ struct OnboardingView: View {
     @State private var error = ""
     @State private var linking = false
     @State private var pairCode = ""
-    @State private var scanning = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -119,7 +118,7 @@ struct OnboardingView: View {
                         Divider().background(theme.secondary.opacity(0.3))
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Already have an account?").font(.headline).foregroundColor(theme.text)
-                            Text("Open Stillpost on a device that holds it, go to Settings → Devices → Add a device, and enter the code here.")
+                            Text("Open Stillpost on a device that holds it, go to Settings → Devices → Add a device, and type the code it shows. A Mac shows its own QR once it holds an account — phones do the scanning.")
                                 .font(.caption).foregroundColor(theme.secondary)
                             HStack {
                                 TextField("Pairing code", text: $pairCode, prompt: Text("XXXX-XXXX-XXXX"))
@@ -144,34 +143,6 @@ struct OnboardingView: View {
                                 .tint(theme.accent)
                                 .foregroundColor(.white)
                                 .disabled(busy || pairCode.isEmpty)
-                                Button {
-                                    scanning = true
-                                } label: {
-                                    Image(systemName: "qrcode.viewfinder")
-                                        .accessibilityLabel(Text("Scan a pairing code"))
-                                }
-                                .buttonStyle(.bordered)
-                                .disabled(busy)
-                                .accessibilityIdentifier("scan-code")
-                            }
-                        }
-                        .sheet(isPresented: $scanning) {
-                            ScanCodeSheet { payload in
-                                if let parsed = parsePairPayload(payload) {
-                                    host = parsed.host
-                                    pairCode = parsed.code
-                                    Task {
-                                        busy = true; error = ""; linking = true
-                                        do {
-                                            let probe = try await model.linkProbe(hostInput: parsed.host, code: parsed.code)
-                                            try await model.linkComplete(probe) { stepText = $0 }
-                                            stepText = ""
-                                        } catch let err { self.error = errorText(err) }
-                                        busy = false; linking = false
-                                    }
-                                } else {
-                                    error = "That QR isn't a Stillpost pairing code."
-                                }
                             }
                         }
                     } else {
