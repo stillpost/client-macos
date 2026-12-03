@@ -13,7 +13,19 @@ swift build -c release 2>&1 | tail -1
 
 APP=build/Stillpost.app
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+# The icon is the web client's own, resized into an icns once.
+if [ ! -f AppIcon.icns ]; then
+  mkdir -p AppIcon.iconset
+  S=../client-web/public/icons/icon-512.png
+  for sz in 16 32 128 256 512; do sips -z $sz $sz "$S" --out AppIcon.iconset/icon_${sz}x${sz}.png >/dev/null; done
+  sips -z 32 32 "$S" --out AppIcon.iconset/icon_16x16@2x.png >/dev/null
+  sips -z 64 64 "$S" --out AppIcon.iconset/icon_32x32@2x.png >/dev/null
+  sips -z 256 256 "$S" --out AppIcon.iconset/icon_128x128@2x.png >/dev/null
+  sips -z 512 512 "$S" --out AppIcon.iconset/icon_256x256@2x.png >/dev/null
+  iconutil -c icns AppIcon.iconset -o AppIcon.icns && rm -rf AppIcon.iconset
+fi
+cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 BIN=$(swift build -c release --show-bin-path)
 cp "$BIN/Stillpost" "$APP/Contents/MacOS/Stillpost"
 
@@ -36,6 +48,10 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
+
+# The Shiro volume renames still-open binaries to .fuse_hidden*; those
+# break the code seal, so sweep them before signing.
+find "$APP" -name '.fuse_hidden*' -delete
 
 echo "== smoke (headless round trip) =="
 "$APP/Contents/MacOS/Stillpost" --smoke "${1:-127.0.0.1:8443}" | tail -3
