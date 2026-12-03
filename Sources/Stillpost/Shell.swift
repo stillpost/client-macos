@@ -1,0 +1,299 @@
+// The WhatsApp-Desktop-shaped shell: a narrow nav rail, a chat list,
+// and the conversation pane. Colors follow the system appearance, with
+// the palette WhatsApp Desktop uses in each.
+
+import SwiftUI
+
+// The Catppuccin family, matching the web client: Mocha, Macchiato,
+// Frappé, Latte — plus Auto, which follows the system appearance. The
+// choice persists in defaults; the shell's shape may echo a familiar
+// messenger, the colors are ours.
+enum ThemeChoice: String, CaseIterable, Identifiable {
+    case auto, mocha, macchiato, frappe, latte
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .auto: return "System — native look, Catppuccin accents"
+        case .mocha: return "Catppuccin Mocha"
+        case .macchiato: return "Catppuccin Macchiato"
+        case .frappe: return "Catppuccin Frappé"
+        case .latte: return "Catppuccin Latte"
+        }
+    }
+}
+
+struct Theme {
+    let rail: Color
+    let list: Color
+    let chatBg: Color
+    let header: Color
+    let incoming: Color
+    let own: Color
+    let ownText: Color
+    let text: Color
+    let secondary: Color
+    let accent: Color
+    let field: Color
+
+    static func resolve(_ choice: ThemeChoice, _ scheme: ColorScheme) -> Theme {
+        switch choice {
+        case .auto: return auto
+        case .mocha: return mocha
+        case .macchiato: return macchiato
+        case .frappe: return frappe
+        case .latte: return latte
+        }
+    }
+
+    /// The default: macOS's own materials and label colors, with
+    /// Catppuccin accents where color carries meaning — the send button,
+    /// selection, and the sender's own bubbles. This is how a Mac app
+    /// earns its keep: the system provides the chrome.
+    static let auto = Theme(
+        rail: Color(nsColor: .windowBackgroundColor),
+        list: Color(nsColor: .textBackgroundColor),
+        chatBg: Color(nsColor: .windowBackgroundColor),
+        header: Color(nsColor: .textBackgroundColor),
+        incoming: Color(nsColor: .controlBackgroundColor),
+        own: Color(nsColor: NSColor(name: nil) { a in
+            a.bestMatch(from: [.darkAqua, .vibrantDark]) != nil ? NSColor(srgbRed: 0.275, green: 0.263, blue: 0.373, alpha: 1)
+                : NSColor(srgbRed: 0.878, green: 0.843, blue: 0.976, alpha: 1)
+        }),
+        ownText: Color(nsColor: .labelColor),
+        text: Color(nsColor: .labelColor),
+        secondary: Color(nsColor: .secondaryLabelColor),
+        accent: Color(nsColor: NSColor(name: nil) { a in
+            a.bestMatch(from: [.darkAqua, .vibrantDark]) != nil ? NSColor(srgbRed: 0.796, green: 0.651, blue: 0.969, alpha: 1)
+                : NSColor(srgbRed: 0.533, green: 0.224, blue: 0.937, alpha: 1)
+        }),
+        field: Color(nsColor: .controlBackgroundColor))
+
+    static let mocha = Theme(
+        rail: Color(hex: 0x181825), list: Color(hex: 0x1e1e2e), chatBg: Color(hex: 0x11111b),
+        header: Color(hex: 0x181825), incoming: Color(hex: 0x313244), own: Color(hex: 0x46435f),
+        ownText: Color(hex: 0xcdd6f4), text: Color(hex: 0xcdd6f4), secondary: Color(hex: 0xa6adc8),
+        accent: Color(hex: 0xcba6f7), field: Color(hex: 0x313244))
+
+    static let macchiato = Theme(
+        rail: Color(hex: 0x1e2030), list: Color(hex: 0x24273a), chatBg: Color(hex: 0x181926),
+        header: Color(hex: 0x1e2030), incoming: Color(hex: 0x363a4f), own: Color(hex: 0x4a4665),
+        ownText: Color(hex: 0xcad3f5), text: Color(hex: 0xcad3f5), secondary: Color(hex: 0xa5adcb),
+        accent: Color(hex: 0xc6a0f6), field: Color(hex: 0x363a4f))
+
+    static let frappe = Theme(
+        rail: Color(hex: 0x292c3c), list: Color(hex: 0x303446), chatBg: Color(hex: 0x232634),
+        header: Color(hex: 0x292c3c), incoming: Color(hex: 0x414559), own: Color(hex: 0x51497a),
+        ownText: Color(hex: 0xc6d0f5), text: Color(hex: 0xc6d0f5), secondary: Color(hex: 0xa5adce),
+        accent: Color(hex: 0xca9ee6), field: Color(hex: 0x414559))
+
+    static let latte = Theme(
+        rail: Color(hex: 0xe6e9ef), list: Color(hex: 0xeff1f5), chatBg: Color(hex: 0xdce0e8),
+        header: Color(hex: 0xe6e9ef), incoming: .white, own: Color(hex: 0xe0d7f9),
+        ownText: Color(hex: 0x4c4f69), text: Color(hex: 0x4c4f69), secondary: Color(hex: 0x6c6f85),
+        accent: Color(hex: 0x8839ef), field: .white)
+}
+
+extension Color {
+    init(hex: UInt32) {
+        self.init(red: Double((hex >> 16) & 0xff) / 255,
+                  green: Double((hex >> 8) & 0xff) / 255,
+                  blue: Double(hex & 0xff) / 255,
+                  opacity: 1)
+    }
+}
+
+struct RootView: View {
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage("sp-theme") private var themeChoice = ThemeChoice.auto.rawValue
+    let model: AppModel
+    var body: some View {
+        let t = Theme.resolve(ThemeChoice(rawValue: themeChoice) ?? .auto, scheme)
+        Group {
+            if model.relay?.account != nil {
+                MainView(model: model, theme: t)
+            } else {
+                OnboardingView(model: model, theme: t)
+            }
+        }
+        .background(t.chatBg)
+    }
+}
+
+// MARK: - Nav rail
+
+struct NavRail: View {
+    @Environment(\.colorScheme) private var scheme
+    let model: AppModel
+    let theme: Theme
+    @Binding var tab: Int
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Circle()
+                .fill(theme.accent.opacity(0.25))
+                .frame(width: 34, height: 34)
+                .overlay(Text(initials).font(.system(size: 13, weight: .semibold)).foregroundColor(theme.accent))
+                .padding(.bottom, 14)
+            railButton(0, "chats", icon: "message.fill")
+            Spacer()
+            railButton(2, "settings", icon: "gearshape.fill")
+        }
+        .padding(.top, 14)
+        .padding(.bottom, 12)
+        .frame(width: 64)
+        .background(theme.rail)
+    }
+
+    private var initials: String {
+        guard let u = model.relay?.account?.username else { return "?" }
+        return String(u.prefix(2)).uppercased()
+    }
+
+    private func railButton(_ id: Int, _ name: String, icon: String) -> some View {
+        Button {
+            tab = id
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 17))
+                .foregroundColor(tab == id ? theme.secondary : theme.secondary.opacity(0.6))
+                .frame(width: 40, height: 40)
+                .background(tab == id ? theme.secondary.opacity(0.14) : .clear)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+    }
+}
+
+// MARK: - Chat list
+
+struct ChatListPane: View {
+    let model: AppModel
+    let theme: Theme
+    @Binding var selected: String?
+    @State private var query = ""
+    @State private var newAddress = ""
+    @State private var error = ""
+
+    private var sorted: [Conversation] {
+        model.vault.conversations.values
+            .filter { query.isEmpty || model.vault.contacts[$0.contactId]?.username.localizedCaseInsensitiveContains(query) == true || $0.id.localizedCaseInsensitiveContains(query) }
+            .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text("Chats").font(.title3.weight(.bold)).foregroundColor(theme.text)
+                Spacer()
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundColor(theme.secondary)
+                TextField("Search or start a new chat", text: $query)
+                    .textFieldStyle(.plain)
+                    .foregroundColor(theme.text)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(theme.field)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, 10)
+            .padding(.bottom, 6)
+
+            List(selection: $selected) {
+                ForEach(sorted) { conv in
+                    ChatRow(model: model, conv: conv, theme: theme, selected: selected == conv.id)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(selected == conv.id ? theme.secondary.opacity(0.12) : .clear)
+                        .tag(conv.id)
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+
+            HStack {
+                TextField("sam@relay.example.org", text: $newAddress)
+                    .textFieldStyle(.plain)
+                    .foregroundColor(theme.text)
+                    .onSubmit(start)
+                Button(action: start) {
+                    Image(systemName: "plus.circle.fill").foregroundColor(theme.accent)
+                }
+                .disabled(!newAddress.contains("@"))
+                .accessibilityLabel("Start chat")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .overlay(alignment: .top) {
+                if !error.isEmpty { Text(error).font(.caption2).foregroundColor(.red).padding(.top, -18) }
+            }
+        }
+        .background(theme.list)
+    }
+
+    private func start() {
+        let a = newAddress.trimmingCharacters(in: .whitespaces).lowercased()
+        guard a.contains("@") else { return }
+        Task {
+            error = ""
+            do { try await model.openConversation(a); newAddress = "" }
+            catch { self.error = error.localizedDescription }
+        }
+    }
+}
+
+struct ChatRow: View {
+    let model: AppModel
+    let conv: Conversation
+    let theme: Theme
+    let selected: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            AvatarBadge(name: model.vault.contacts[conv.contactId]?.username ?? conv.contactId, theme: theme)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.vault.contacts[conv.contactId]?.username ?? conv.contactId)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(theme.text)
+                    .lineLimit(1)
+                Text(conv.messages.last?.text ?? "Tap to write")
+                    .font(.system(size: 13))
+                    .foregroundColor(theme.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 3) {
+                Text(Self.time(conv.updatedAt))
+                    .font(.system(size: 11))
+                    .foregroundColor(theme.secondary)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+    }
+
+    static func time(_ at: Int) -> String {
+        guard at > 0 else { return "" }
+        let d = Date(timeIntervalSince1970: TimeInterval(at))
+        let df = DateFormatter()
+        df.dateFormat = Calendar.current.isDateInToday(d) ? "HH:mm" : "dd/MM/yy"
+        return df.string(from: d)
+    }
+}
+
+struct AvatarBadge: View {
+    let name: String
+    let theme: Theme
+    var body: some View {
+        Circle()
+            .fill(theme.secondary.opacity(0.25))
+            .frame(width: 42, height: 42)
+            .overlay(Text(String(name.prefix(1)).uppercased())
+                .font(.system(size: 16, weight: .medium))
+                .foregroundColor(theme.text))
+    }
+}
