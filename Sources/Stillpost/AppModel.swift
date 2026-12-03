@@ -28,6 +28,15 @@ final class AppModel {
     var selectedConversation: String?
     /// The last send failure, for diagnostics and the smoke run.
     var lastSendError: String?
+    /// The last receive failure, same purpose.
+    var lastReceiveError: String?
+    /// Live delivery (§15.6); created on demand, one per process.
+    private(set) var stream: LiveStream?
+    func startStream() {
+        if stream == nil { stream = LiveStream(model: self) }
+        stream?.start()
+    }
+    func stopStream() { stream?.stop() }
 
     init(vault: Vault = .load()) {
         self.vault = vault
@@ -223,6 +232,7 @@ final class AppModel {
             } catch {
                 // An unopenable letter stays queued; it is not acked and
                 // will be retried on the next fetch. Never drop silently.
+                lastReceiveError = error.localizedDescription
                 continue
             }
         }

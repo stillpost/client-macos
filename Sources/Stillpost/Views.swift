@@ -133,10 +133,10 @@ struct MainView: View {
         model.vault.conversations.values.sorted { $0.updatedAt > $1.updatedAt }
     }
 
-    /// Backlog fetch on launch; the live stream arrives with the
-    /// networking milestone's WebSocket work.
+    /// Backlog fetch on launch, then the live stream takes over.
     private func liveLoop() async {
         _ = try? await model.fetchOnce()
+        model.startStream()
     }
 }
 

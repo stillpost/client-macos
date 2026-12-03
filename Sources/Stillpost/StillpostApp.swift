@@ -18,7 +18,6 @@ struct StillpostApp: App {
 
 struct ContentView: View {
     @State private var accountId: String?
-    @State private var fingerprint: String?
     @State private var error: String?
 
     var body: some View {
@@ -42,20 +41,18 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("This device holds a fresh account root.")
                         .font(.callout)
+                    // The account id IS the root fingerprint (§5): one
+                    // derivation, SHA-384 over the root key's SPKI. Shown
+                    // grouped because this is the string contacts compare.
                     LabeledContent("Account ID") {
-                        Text(accountId)
+                        Text(accountId.grouped())
                             .fontDesign(.monospaced)
                             .font(.caption)
                             .textSelection(.enabled)
                     }
-                    if let fingerprint {
-                        LabeledContent("Root fingerprint") {
-                            Text(fingerprint)
-                                .fontDesign(.monospaced)
-                                .font(.caption)
-                                .textSelection(.enabled)
-                        }
-                    }
+                    Text("This is also the root fingerprint — the string a contact compares over a trusted channel.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     Text("Onboarding to a relay arrives next; the web client is the reference implementation until then.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -77,10 +74,6 @@ struct ContentView: View {
         do {
             let id = try Core.callObject("new_identity")
             accountId = id["account_id"] as? String
-            if let root = id["root_spki"] as? String {
-                let fp = try Core.callObject("fingerprint", ["spki": root])
-                fingerprint = fp["fingerprint"] as? String
-            }
         } catch {
             self.error = error.localizedDescription
         }
