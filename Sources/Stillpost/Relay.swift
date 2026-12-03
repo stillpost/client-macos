@@ -120,13 +120,14 @@ enum RelayTransport {
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
+        request.timeoutInterval = 20
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         request.httpBody = bytes
         let (respData, resp): (Data, URLResponse)
         do {
             (respData, resp) = try await URLSession.shared.data(for: request)
         } catch {
-            throw RelayError.unreachable("Couldn't reach \(base).")
+            throw RelayError.unreachable("Couldn't reach \(base) (timed out or unreachable).")
         }
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
             throw RelayError.transport("The relay rejected the request (HTTP \((resp as? HTTPURLResponse)?.statusCode ?? 0)).")

@@ -134,9 +134,9 @@ struct NavRail: View {
                 .frame(width: 34, height: 34)
                 .overlay(Text(initials).font(.system(size: 13, weight: .semibold)).foregroundColor(theme.accent))
                 .padding(.bottom, 14)
-            railButton(0, "chats", icon: "message.fill")
+            railButton(0, "Chats", icon: "message.fill")
             Spacer()
-            railButton(2, "settings", icon: "gearshape.fill")
+            railButton(2, "Settings", icon: "gearshape.fill")
         }
         .padding(.top, 14)
         .padding(.bottom, 12)
@@ -161,7 +161,9 @@ struct NavRail: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(name)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(name))
+        .accessibilityIdentifier(name)
     }
 }
 
@@ -173,6 +175,7 @@ struct ChatListPane: View {
     @Binding var selected: String?
     @State private var query = ""
     @State private var newAddress = ""
+    @FocusState private var startFocused: Bool
     @State private var error = ""
 
     private var sorted: [Conversation] {
@@ -218,12 +221,28 @@ struct ChatListPane: View {
                 TextField("sam@relay.example.org", text: $newAddress)
                     .textFieldStyle(.plain)
                     .foregroundColor(theme.text)
+                    .focused($startFocused)
                     .onSubmit(start)
+                    .onChange(of: model.pendingAddress) { _, addr in
+                        guard let addr else { return }
+                        // An address link: open its conversation if one
+                        // exists, otherwise prefill and focus the field.
+                        if model.vault.conversations[addr] != nil {
+                            model.selectedConversation = addr
+                            model.pendingAddress = nil
+                        } else if newAddress.isEmpty {
+                            newAddress = addr
+                            startFocused = true
+                            model.pendingAddress = nil
+                        }
+                    }
                 Button(action: start) {
-                    Image(systemName: "plus.circle.fill").foregroundColor(theme.accent)
+                    Image(systemName: "plus.circle.fill")
+                        .foregroundColor(theme.accent)
+                        .accessibilityLabel(Text("Start a new chat"))
                 }
                 .disabled(!newAddress.contains("@"))
-                .accessibilityLabel("Start chat")
+                .accessibilityIdentifier("start-chat")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -295,5 +314,41 @@ struct AvatarBadge: View {
             .overlay(Text(String(name.prefix(1)).uppercased())
                 .font(.system(size: 16, weight: .medium))
                 .foregroundColor(theme.text))
+    }
+}
+
+// MARK: - Brand mark
+
+/// The Stillpost postmark, copied from protocol/assets/logo at build
+/// time. Falls back to a drawn seal when the asset is missing.
+struct BrandMark: View {
+    var size: CGFloat = 88
+
+    private var mark: NSImage? {
+        if let img = NSImage(named: "stillpost-mark") { return img }
+        guard let p = Bundle.main.path(forResource: "stillpost-mark", ofType: "png") else { return nil }
+        return NSImage(contentsOfFile: p)
+    }
+
+    var body: some View {
+        if let img = mark {
+            Image(nsImage: img)
+                .resizable()
+                .scaledToFit()
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
+                .accessibilityLabel("Stillpost")
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
+                    .fill(Color(red: 0.97, green: 0.97, blue: 0.96))
+                Circle().strokeBorder(Color(red: 0.14, green: 0.15, blue: 0.27), lineWidth: size * 0.086)
+                    .frame(width: size * 0.5, height: size * 0.5)
+                Circle().fill(Color(red: 0.18, green: 0.55, blue: 0.48))
+                    .frame(width: size * 0.16, height: size * 0.16)
+            }
+            .frame(width: size, height: size)
+            .accessibilityLabel("Stillpost")
+        }
     }
 }
