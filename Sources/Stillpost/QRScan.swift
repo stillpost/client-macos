@@ -40,9 +40,13 @@ final class QRScanner: NSObject, ObservableObject, AVCaptureMetadataOutputObject
         let output = AVCaptureMetadataOutput()
         session.addOutput(output)
         output.setMetadataObjectsDelegate(self, queue: .main)
-        output.metadataObjectTypes = [.qr]
         session.commitConfiguration()
         session.startRunning()
+        // The metadata output only has a connection once the session is
+        // committed and running; setting types before that throws.
+        if output.availableMetadataObjectTypes.contains(.qr) {
+            output.metadataObjectTypes = [.qr]
+        }
         configured = true
     }
 
