@@ -11,6 +11,9 @@ struct Contact: Codable {
     let rootSpki: String
     var username: String
     var verified: Bool = false
+    /** Unix time the account blocked this contact. Their letters are
+     * acknowledged and dropped on arrival - never decrypted into view. */
+    var blockedAt: Int?
 }
 
 struct Message: Codable, Identifiable {
@@ -49,6 +52,15 @@ struct Vault: Codable {
               let data = try? Data(contentsOf: dir.appendingPathComponent("vault.json"), options: .mappedIfSafe),
               let loaded = try? JSONDecoder().decode(Vault.self, from: data) else { return v }
         return loaded
+    }
+
+    /** Wipes every local secret and record: identity, relays, contacts,
+     * conversations. The relay-side account is untouched. */
+    mutating func erase() {
+        identity = nil
+        relays = []
+        contacts = [:]
+        conversations = [:]
     }
 
     func save() {

@@ -8,6 +8,10 @@
 		<data>
 		oQqG8rcnax0TzbpBtLuLDOGD4nw=
 		</data>
+		<key>Resources/stillpost-mark.png</key>
+		<data>
+		CfOOXdO1uD0sibzaTNIGPYpQo5c=
+		</data>
 	</dict>
 	<key>files2</key>
 	<dict>
@@ -16,6 +20,13 @@
 			<key>hash2</key>
 			<data>
 			oex+8XEn0VjZuY6DkJ9FGzAAnhqsJ7n+iK5/Mna9XLs=
+			</data>
+		</dict>
+		<key>Resources/stillpost-mark.png</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			r8el4CF97KcV/eRHAWcRz1s9AxJslD5APmrqwr9K7zI=
 			</data>
 		</dict>
 	</dict>

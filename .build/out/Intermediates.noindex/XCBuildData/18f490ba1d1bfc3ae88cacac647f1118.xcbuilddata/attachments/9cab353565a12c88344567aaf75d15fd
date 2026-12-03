@@ -1,0 +1,19 @@
+{
+  "" : {
+    "diagnostics" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/SPCore-t.build/Objects-normal/arm64/SPCore-primary.dia",
+    "emit-module-dependencies" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/SPCore-t.build/Objects-normal/arm64/SPCore-primary-emit-module.d",
+    "emit-module-diagnostics" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/SPCore-t.build/Objects-normal/arm64/SPCore-primary-emit-module.dia",
+    "pch" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/SPCore-t.build/Objects-normal/arm64/SPCore-primary-Bridging-header.pch",
+    "swift-dependencies" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/SPCore-t.build/Objects-normal/arm64/SPCore-primary.swiftdeps"
+  },
+  "/Volumes/Shiro/Penthouse/stillpost/client-macos/Sources/SPCore/SPCore.swift" : {
+    "const-values" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/SPCore-t.build/Objects-normal/arm64/SPCore.swiftconstvalues",
+    "dependencies" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/SPCore-t.build/Objects-normal/arm64/SPCore.d",
+    "diagnostics" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/SPCore-t.build/Objects-normal/arm64/SPCore.dia",
+    "index-unit-output-path" : "/Stillpost.build/Debug/SPCore-t.build/Objects-normal/arm64/SPCore.o",
+    "llvm-bc" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/SPCore-t.build/Objects-normal/arm64/SPCore.bc",
+    "object" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/SPCore-t.build/Objects-normal/arm64/SPCore.o",
+    "swift-dependencies" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/SPCore-t.build/Objects-normal/arm64/SPCore.swiftdeps",
+    "swiftmodule" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/SPCore-t.build/Objects-normal/arm64/SPCore~partial.swiftmodule"
+  }
+}

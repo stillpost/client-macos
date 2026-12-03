@@ -14,6 +14,13 @@ enum Op {
     static let fetch = 5
     static let ack = 6
     static let subscribe = 11
+    static let profilePublish = 9
+    static let pairingOpen = 16
+    static let pairingRead = 17
+    static let pairingWrite = 18
+    static let deviceAdd = 19
+    static let pairingRespond = 20
+    static let accountDelete = 21
 }
 
 let PREKEY_TARGET = 100
@@ -22,6 +29,20 @@ let MESSAGE_TTL = 7 * 86400
 
 @Observable
 final class AppModel {
+    /// Which rail tab is selected: 0 chats, 2 settings. The menu bar
+    /// commands drive this too.
+    var railTab = 0
+    /// Which settings category is open, so menu items can land on it.
+    var settingsCategory = "profile"
+    /// A stillpost://pair link that arrived while onboarding is showing.
+    struct PairIntent: Equatable {
+        let host: String
+        let code: String
+    }
+    var pendingPair: PairIntent?
+    /// An address link that arrived: open its conversation or prefill
+    /// the start field.
+    var pendingAddress: String?
     var vault: Vault
     var onboardingError: String?
     var busy = false
@@ -201,6 +222,14 @@ final class AppModel {
         guard let relay = relay, let id = identity, relay.account != nil, !items.isEmpty else { return }
         var acks: [String] = []
         for item in items {
+            // A blocked sender's letters are acknowledged and dropped
+            // before decryption - silent and deniable (§9.4). The envelope
+            // id is enough to ack; nothing is opened.
+            if let blocked = vault.contacts.values.first(where: { $0.blockedAt != nil && $0.rootSpki == item.sender_root_spki }) {
+                if let eid = try? Core.call("envelope_id", ["envelope": item.envelope]) as? String { acks.append(eid) }
+                _ = blocked
+                continue
+            }
             do {
                 let msg = try Core.callObject("open_peer", [
                     "identity": JSONValue.of(id),
@@ -264,4 +293,77 @@ final class AppModel {
             vault.save()
         }
     }
+}
+
+// MARK: - Encrypted backup (§8.2): PBKDF2-SHA256 → AES-GCM, same
+// document shape as the web client's, so backups cross between them.
+
+import CryptoKit
+
+enum Backup {
+    static let header = "stillpost-backup"
+    static let iterations = 310_000
+
+    static func export(vault: Vault, passphrase: String) throws -> Data {
+        guard !passphrase.isEmpty else { throw RelayError.unreachable("Choose a passphrase first.") }
+        let salt = (0..<16).map { _ in UInt8.random(in: 0...255) }
+        let iv = (0..<12).map { _ in UInt8.random(in: 0...255) }
+        let key = pbkdf2SHA256(Array(passphrase.utf8), salt: salt, rounds: iterations)
+        let pt = try JSONEncoder().encode(vault)
+        let sealed = try AES.GCM.seal(pt, using: SymmetricKey(data: Data(key)), nonce: AES.GCM.Nonce(data: Data(iv)))
+        let doc: [String: Any] = [
+            "app": header,
+            "v": 1,
+            "made_at": Int(Date().timeIntervalSince1970),
+            "kdf": ["name": "PBKDF2-SHA256", "iterations": iterations, "salt": Data(salt).base64EncodedString()],
+            "iv": Data(iv).base64EncodedString(),
+            "ct": sealed.ciphertext.base64EncodedString() + "." + sealed.tag.base64EncodedString(),
+        ]
+        return try JSONSerialization.data(withJSONObject: doc, options: [.prettyPrinted])
+    }
+
+    static func `import`(_ data: Data, passphrase: String) throws -> Vault {
+        guard let doc = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              doc["app"] as? String == header else {
+            throw RelayError.unreachable("That file is not a Stillpost backup.")
+        }
+        guard let kdf = doc["kdf"] as? [String: Any],
+              let saltB64 = kdf["salt"] as? String,
+              let ivB64 = doc["iv"] as? String,
+              let ctB64 = doc["ct"] as? String,
+              let salt = Data(base64: saltB64), let iv = Data(base64: ivB64) else {
+            throw RelayError.unreachable("That backup is malformed.")
+        }
+        let key = pbkdf2SHA256(Array(passphrase.utf8), salt: [UInt8](salt), rounds: iterations)
+        let parts = ctB64.split(separator: ".").map(String.init)
+        guard parts.count == 2, let ct = Data(base64: parts[0]), let tag = Data(base64: parts[1]) else {
+            throw RelayError.unreachable("That backup is corrupt.")
+        }
+        let sealed = try AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: iv), ciphertext: ct, tag: tag)
+        let pt: Data
+        do {
+            pt = try AES.GCM.open(sealed, using: SymmetricKey(data: Data(key)))
+        } catch {
+            throw RelayError.unreachable("Wrong passphrase, or the backup is corrupt.")
+        }
+        return try JSONDecoder().decode(Vault.self, from: pt)
+    }
+}
+
+/// PBKDF2-HMAC-SHA256 over CryptoKit's HMAC — no CommonCrypto needed,
+/// and the web client's backups use exactly this derivation.
+func pbkdf2SHA256(_ password: [UInt8], salt: [UInt8], rounds: Int) -> [UInt8] {
+    var block = salt + [0, 0, 0, 1]
+    var u = Array(HMAC<SHA256>.authenticationCode(for: Data(block), using: SymmetricKey(data: Data(password))))
+    var out = u
+    for _ in 1..<rounds {
+        block = Array(u)
+        u = Array(HMAC<SHA256>.authenticationCode(for: Data(block), using: SymmetricKey(data: Data(password))))
+        for i in 0..<out.count { out[i] ^= u[i] }
+    }
+    return out
+}
+
+extension Data {
+    init?(base64: String) { self.init(base64Encoded: base64) }
 }

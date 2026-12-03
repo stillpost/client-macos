@@ -1,0 +1,4 @@
+module SPCore {
+header "SPCore-Swift.h"
+export *
+}

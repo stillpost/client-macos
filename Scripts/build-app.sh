@@ -29,6 +29,13 @@ cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 BIN=$(swift build -c release --show-bin-path)
 cp "$BIN/Stillpost" "$APP/Contents/MacOS/Stillpost"
 
+# The brand mark comes from the protocol repo - the one tree every
+# client already vendors. Nobody redraws it locally.
+MARK=../protocol/assets/logo/stillpost-mark-512.png
+if [ -f "$MARK" ]; then
+  sips -z 128 128 "$MARK" --out "$APP/Contents/Resources/stillpost-mark.png" >/dev/null
+fi
+
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -43,6 +50,15 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleExecutable</key><string>Stillpost</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHumanReadableCopyright</key><string>Apache License 2.0</string>
+    <key>NSCameraUsageDescription</key><string>Stillpost uses the camera only to scan a pairing code from another device.</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>dev.stillpost.pair</string>
+            <key>CFBundleURLSchemes</key>
+            <array><string>stillpost</string></array>
+        </dict>
+    </array>
     <key>NSCameraUsageDescription</key><string>Video calls need the camera. Frames are encrypted before they leave this device.</string>
     <key>NSMicrophoneUsageDescription</key><string>Calls need the microphone. Audio is encrypted before it leaves this device.</string>
 </dict>

@@ -1,0 +1,321 @@
+// Settings operations: profile publish, device directory, pairing,
+// blocking, account deletion. Parity with the web client's settings.
+
+import Foundation
+import SPCore
+
+extension AppModel {
+    struct DeviceInfo: Identifiable {
+        let id: String // device_id
+        let hasPrekeys: Bool
+        func isThisDevice(_ me: String?) -> Bool { id == me }
+    }
+
+    /// The account's devices, from the relay's directory (§6.2).
+    func ownDevices() async throws -> [DeviceInfo] {
+        guard let relay = relay, let id = identity else { return [] }
+        let b = try await RelayTransport.control(id, relay.info, relay.url, Op.lookup, ["address": addressOf(relay)])
+        let devices = b["devices"] as? [[String: Any]] ?? []
+        return devices.map { DeviceInfo(id: $0["device_id"] as? String ?? "", hasPrekeys: $0["prekey_spki"] != nil) }
+    }
+
+    /// Publishes a profile: signed by the account root (§31), sequence
+    /// advanced past whatever the relay currently holds.
+    func publishProfile(_ text: [String: String]) async throws {
+        guard let relay = relay, let id = identity else { throw RelayError.unreachable("No account.") }
+        let b = try await RelayTransport.control(id, relay.info, relay.url, Op.lookup, ["address": addressOf(relay)])
+        var sequence = 0
+        if let recordHex = b["profile"] as? String,
+           let prev = try? Core.callObject("verify_profile", ["root_spki": id.root_spki, "record": recordHex]) {
+            sequence = prev["sequence"] as? Int ?? 0
+        }
+        var records: [String: Any] = text.filter { !$0.value.isEmpty }
+        records["relay.primary"] = "\(relay.id)@\(relay.host)"
+        let signed = try Core.callObject("sign_profile", [
+            "identity": JSONValue.of(id),
+            "records": records,
+            "sequence": sequence + 1,
+            "now": Int(Date().timeIntervalSince1970),
+        ])
+        _ = try await RelayTransport.control(id, relay.info, relay.url, Op.profilePublish, ["record": signed["record"] as? String ?? ""])
+    }
+
+    /// The current published profile, verified, for the settings pane.
+    func ownProfile() async throws -> [String: String] {
+        guard let relay = relay, let id = identity else { return [:] }
+        let b = try await RelayTransport.control(id, relay.info, relay.url, Op.lookup, ["address": addressOf(relay)])
+        guard let recordHex = b["profile"] as? String else { return [:] }
+        let p = try Core.callObject("verify_profile", ["root_spki": id.root_spki, "record": recordHex])
+        return p["records"] as? [String: String] ?? [:]
+    }
+
+    // MARK: Pairing (§18.3) — this device holds the account and provisions another.
+
+    struct PairingSession {
+        let code: String
+        let secret: String
+        let beaconKey: String
+    }
+
+    /// Mints a pairing code and publishes the beacon for the new device.
+    func pairingBegin() async throws -> PairingSession {
+        guard let relay = relay, let id = identity, relay.account != nil else { throw RelayError.unreachable("No account.") }
+        let s = try Core.callObject("pairing_new")
+        let session = PairingSession(code: s["code"] as? String ?? "",
+                                     secret: s["secret"] as? String ?? "",
+                                     beaconKey: s["beacon_key"] as? String ?? "")
+        let beacon = try Core.callObject("pairing_beacon_new", [
+            "identity": JSONValue.of(id),
+            "username": relay.account!.username,
+            "secret": session.secret,
+            "now": Int(Date().timeIntervalSince1970),
+        ])["beacon"] as? String ?? ""
+        _ = try await RelayTransport.control(id, relay.info, relay.url, Op.pairingOpen, ["beacon_key": session.beaconKey, "beacon": beacon])
+        return session
+    }
+
+    struct PairingRequestInfo {
+        let deviceLabel: String
+        let encryptionSpki: String
+    }
+
+    /// One poll of the beacon: returns a pending request, if any.
+    func pairingPoll(_ session: PairingSession) async throws -> PairingRequestInfo? {
+        guard let relay = relay, let id = identity else { return nil }
+        let read = try await RelayTransport.control(id, relay.info, relay.url, Op.pairingRead, ["beacon_key": session.beaconKey])
+        guard let request = read["request"] as? String else { return nil }
+        let info = try Core.callObject("pairing_request_info", ["request": request])
+        return PairingRequestInfo(deviceLabel: info["device_id"] as? String ?? "new device",
+                                  encryptionSpki: info["encryption_spki"] as? String ?? "")
+    }
+
+    /// Seals the account root to the requesting device and answers (§18.3).
+    func pairingApprove(_ session: PairingSession, _ request: PairingRequestInfo) async throws {
+        guard let relay = relay, let id = identity, relay.account != nil else { return }
+        let b = try await RelayTransport.control(id, relay.info, relay.url, Op.lookup, ["address": addressOf(relay)])
+        let epoch = (try Core.callObject("manifest_info", ["manifest": b["manifest"] as? String ?? ""]))["epoch"] as? Int ?? 1
+        let response = try Core.callObject("pairing_response_new", [
+            "identity": JSONValue.of(id),
+            "username": relay.account!.username,
+            "epoch": epoch,
+            "encryption_spki": request.encryptionSpki,
+            "now": Int(Date().timeIntervalSince1970),
+        ])["response"] as? String ?? ""
+        _ = try await RelayTransport.control(id, relay.info, relay.url, Op.pairingRespond, ["beacon_key": session.beaconKey, "response": response])
+    }
+
+    // MARK: Blocking (§9.4) — silent, deniable: ack and drop before decrypt.
+
+    func toggleBlock(_ address: String) {
+        guard var c = vault.contacts[address] else { return }
+        c.blockedAt = c.blockedAt == nil ? Int(Date().timeIntervalSince1970) : nil
+        vault.contacts[address] = c
+        vault.save()
+    }
+
+    var blockedAddresses: [String] {
+        vault.contacts.values.filter { $0.blockedAt != nil }.map { $0.id }.sorted()
+    }
+
+    // MARK: Danger zone
+
+    /// Deletes the account on the relay (§21): the address, its directory
+    /// entry, queued letters, and attachment storage. Then forgets the
+    /// relay locally. Any device holding the root may do this.
+    func deleteAccount() async throws {
+        guard let relay = relay, let id = identity else { return }
+        _ = try await RelayTransport.control(id, relay.info, relay.url, Op.accountDelete, [:])
+        vault.relays.removeAll { $0.id == relay.id }
+        vault.conversations = vault.conversations.filter { $0.value.relayId != relay.id }
+        vault.save()
+    }
+
+    /// Replaces the vault wholesale (backup restore, §8.2).
+    func restore(_ v: Vault) {
+        vault = v
+        vault.save()
+    }
+
+    /// Erases this device: every key, relay, contact and letter held
+    /// locally (§8.2's local half). The relay keeps the account; with a
+    /// backup the identity can be restored, without one it can't.
+    func eraseThisDevice() {
+        vault.erase()
+        vault.save()
+    }
+}
+
+// MARK: - Linking this device to an existing account (§18.3, new-device side)
+
+extension AppModel {
+    struct LinkProbe {
+        let url: String
+        let info: RelayInfo
+        let host: String
+        let secret: String
+        let code: String
+        let beaconKey: String
+        let device: [String: Any]
+        let account: [String: Any]
+    }
+
+    /// New device, before approval: recover the secret from the code,
+    /// verify the relay and the beacon, and hold fresh device keys in
+    /// memory. Nothing is persisted (§18.3).
+    func linkProbe(hostInput: String, code: String) async throws -> LinkProbe {
+        let key = try Core.callObject("pairing_key", ["code": code])
+        let base = RelayTransport.normalizeUrl(hostInput)
+        let found = try await RelayTransport.fetchDescriptor(base)
+        let device = try Core.callObject("pairing_identity_new")
+        let read: [String: Any]
+        do {
+            read = try await RelayTransport.control(try deviceIdentity(device), found.info, found.url, Op.pairingRead,
+                                                    ["unregistered": true, "beacon_key": key["beacon_key"] as? String ?? ""])
+        } catch let e as RelayError {
+            if case .status("PAIRING_NOT_FOUND", _) = e {
+                throw RelayError.unreachable("That code isn't live on \(found.host). Check the relay address and ask the other device for a fresh code.")
+            }
+            throw e
+        }
+        guard read["beacon"] != nil else {
+            throw RelayError.unreachable("That code isn't live on \(found.host). It may have expired; ask for a fresh one.")
+        }
+        let account = try Core.callObject("pairing_beacon_read", [
+            "beacon": read["beacon"] as? String ?? "",
+            "code": key["code"] as? String ?? "",
+        ])
+        return LinkProbe(url: found.url, info: found.info, host: found.host,
+                         secret: key["secret"] as? String ?? "",
+                         code: key["code"] as? String ?? "",
+                         beaconKey: key["beacon_key"] as? String ?? "",
+                         device: device, account: account)
+    }
+
+    /// New device, after approval: publish the request, wait for the
+    /// sealed account root, adopt the identity, register this device
+    /// with fresh prekeys, and persist the relay (§18.3).
+    func linkComplete(_ p: LinkProbe, onStep: @escaping (String) -> Void) async throws {
+        onStep("Asking the other device…")
+        let device = p.device
+        let request = try Core.callObject("pairing_request_new", ["identity": device, "now": Int(Date().timeIntervalSince1970)])["request"] as? String ?? ""
+        _ = try await RelayTransport.control(try deviceIdentity(device), p.info, p.url, Op.pairingWrite,
+                                             ["beacon_key": p.beaconKey, "request": request])
+
+        onStep("Waiting for the other device to approve…")
+        var response: String? = nil
+        for _ in 0..<150 {
+            if Task.isCancelled { throw CancellationError() }
+            try await Task.sleep(nanoseconds: 2_000_000_000)
+            let read = try await RelayTransport.control(try deviceIdentity(device), p.info, p.url, Op.pairingRead,
+                                                        ["unregistered": true, "beacon_key": p.beaconKey])
+            response = read["response"] as? String
+            if response != nil { break }
+        }
+        guard let response else {
+            throw RelayError.unreachable("The other device didn't approve in time. Ask for a fresh code and start again.")
+        }
+
+        onStep("Opening the sealed account…")
+        let prov = try Core.callObject("pairing_response_read", [
+            "identity": device,
+            "response": response,
+            "signing_spki": p.account["signing_spki"] as? String ?? "",
+            "account_id": p.account["account_id"] as? String ?? "",
+        ])
+        guard prov["account_id"] as? String == p.account["account_id"] as? String else {
+            throw RelayError.unreachable("The account in the sealed response does not match the one shown. Nothing was changed.")
+        }
+        let id = try Core.callObject("device_identity_seeded", [
+            "root_seed": prov["root_seed"] as? String ?? "",
+            "sign_seed": device["sign_seed"] as? String ?? "",
+            "enc_seed": device["enc_seed"] as? String ?? "",
+            "device_id": device["device_id"] as? String ?? "",
+        ])
+        let identity = try JSONDecoder().decode(Identity.self, from: JSONSerialization.data(withJSONObject: id))
+
+        onStep("Registering this device…")
+        let prekeys = try makePrekeys(identity)
+        let addDevice = { (epoch: Int) async throws -> Void in
+            let manifest = try Core.callObject("manifest_at", ["identity": id, "epoch": epoch, "now": Int(Date().timeIntervalSince1970)])["manifest"] as? String ?? ""
+            _ = try await RelayTransport.control(identity, p.info, p.url, Op.deviceAdd, ["manifest": manifest, "prekeys": prekeys.records])
+        }
+        do {
+            try await addDevice((prov["epoch"] as? Int ?? 1) + 1)
+        } catch let e as RelayError {
+            // Another device may have added itself first, moving the epoch.
+            guard case .status("AUTHORIZATION_FAILED", _) = e else { throw e }
+            let b = try await RelayTransport.control(identity, p.info, p.url, Op.lookup,
+                                                     ["address": "\(prov["username"] as? String ?? "")@\(p.host)"])
+            let info = try Core.callObject("manifest_info", ["manifest": b["manifest"] as? String ?? ""])
+            try await addDevice((info["epoch"] as? Int ?? 1) + 1)
+        }
+
+        let relay = Relay(id: p.info.server_id, url: p.url, host: p.host, info: p.info,
+                          account: Account(username: prov["username"] as? String ?? "",
+                                           prekeys: prekeys.keep,
+                                           createdAt: Int(Date().timeIntervalSince1970)))
+        vault.identity = identity
+        vault.relays.append(relay)
+        vault.save()
+    }
+
+    private func deviceIdentity(_ device: [String: Any]) throws -> Identity {
+        try JSONDecoder().decode(Identity.self, from: JSONSerialization.data(withJSONObject: device))
+    }
+
+    private struct Prekeys {
+        let keep: [Prekey]
+        let records: [String]
+    }
+
+    private func makePrekeys(_ id: Identity) throws -> Prekeys {
+        var keep: [Prekey] = []
+        var records: [String] = []
+        let idAny = try JSONSerialization.jsonObject(with: JSONEncoder().encode(id))
+        for _ in 0..<PREKEY_TARGET {
+            let p = try Core.callObject("new_prekey", ["identity": idAny, "now": Int(Date().timeIntervalSince1970), "ttl": PREKEY_TTL])
+            keep.append(Prekey(seed: p["seed"] as? String ?? "", ski: p["ski"] as? String ?? "", expires_at: p["expires_at"] as? Int ?? 0))
+            records.append(p["record"] as? String ?? "")
+        }
+        return Prekeys(keep: keep, records: records)
+    }
+}
+
+extension AppModel {
+    /// stillpost://pair?host=<host>&code=<code> — a scanned pairing QR
+    /// opening this app directly as the new device.
+    func acceptPairLink(_ url: URL) {
+        guard url.scheme == "stillpost", url.host == "pair" else { return }
+        let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        guard let h = q.first(where: { $0.name == "host" })?.value,
+              let c = q.first(where: { $0.name == "code" })?.value else { return }
+        // A device that already holds the account doesn't join again.
+        guard vault.relays.allSatisfy({ $0.account == nil }) else { return }
+        pendingPair = PairIntent(host: h, code: c)
+    }
+
+    /// stillpost://raj@stillpost.dev (or stillpost://to?address=…) —
+    /// an address link: open the conversation, or prefill the start
+    /// field. The plain address stays the canonical shareable form;
+    /// this is the convenience layer.
+    func acceptAddressLink(_ url: URL) {
+        guard url.scheme == "stillpost" else { return }
+        var address: String? = nil
+        if url.host == "to" {
+            let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            address = q.first(where: { $0.name == "address" })?.value
+        } else if let user = url.user, let host = url.host, !user.isEmpty {
+            address = "\(user)@\(host)"
+        }
+        guard let address, address.contains("@"), !address.hasPrefix("pair") else { return }
+        pendingAddress = address
+        railTab = 0
+    }
+
+    /// Drops a relay that was appended during onboarding but never got
+    /// an account (creation failed or was cancelled).
+    func forgetUnclaimedRelay(host: String) {
+        vault.relays.removeAll { $0.host == host && $0.account == nil }
+        vault.save()
+    }
+}

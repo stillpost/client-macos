@@ -1,0 +1,11 @@
+{
+  "/Volumes/Shiro/Penthouse/stillpost/client-macos/Sources/Stillpost/AppModel.swift" : {
+    "abi-baseline-json" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Release/Stillpost-p.build/Objects-normal/arm64/Stillpost.abi.json",
+    "const-values" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Release/Stillpost-p.build/Objects-normal/arm64/Stillpost-primary.swiftconstvalues",
+    "dependencies" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Release/Stillpost-p.build/Objects-normal/arm64/Stillpost-primary.d",
+    "diagnostics" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Release/Stillpost-p.build/Objects-normal/arm64/Stillpost-primary.dia",
+    "swiftdoc" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Release/Stillpost-p.build/Objects-normal/arm64/Stillpost.swiftdoc",
+    "swiftmodule" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Release/Stillpost-p.build/Objects-normal/arm64/Stillpost.swiftmodule",
+    "swiftsourceinfo" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Release/Stillpost-p.build/Objects-normal/arm64/Stillpost.swiftsourceinfo"
+  }
+}

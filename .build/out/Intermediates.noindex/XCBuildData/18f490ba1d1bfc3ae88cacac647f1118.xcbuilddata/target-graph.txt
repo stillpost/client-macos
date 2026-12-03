@@ -1,0 +1,7 @@
+Target dependency graph (3 targets)
+Target 'AllExcludingTests' in project 'Aggregate'
+➜ Explicit dependency on target 'Stillpost-product' in project 'Stillpost'
+➜ Explicit dependency on target 'SPCore' in project 'Stillpost'
+Target 'Stillpost-product' in project 'Stillpost'
+➜ Explicit dependency on target 'SPCore' in project 'Stillpost'
+Target 'SPCore' in project 'Stillpost' (no dependencies)

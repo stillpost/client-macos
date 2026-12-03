@@ -8,28 +8,32 @@ struct MainView: View {
     @Environment(\.colorScheme) private var scheme
     let model: AppModel
     let theme: Theme
-    @State private var tab = 0
 
     var body: some View {
         HStack(spacing: 0) {
-            NavRail(model: model, theme: theme, tab: $tab)
-            ChatListPane(model: model, theme: theme, selected: Binding(
-                get: { model.selectedConversation },
-                set: { model.selectedConversation = $0 }))
-            if tab == 2 {
-                SettingsPane(model: model, theme: theme)
-            } else if let sel = model.selectedConversation, let conv = model.vault.conversations[sel] {
-                ChatView(model: model, conv: conv, theme: theme)
+            NavRail(model: model, theme: theme, tab: Binding(get: { model.railTab }, set: { model.railTab = $0 }))
+            if model.railTab == 2 {
+                // Settings takes the whole window - a focused place, like
+                // the mobile client's settings screen.
+                SettingsSurface(model: model, theme: theme)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ZStack {
-                    theme.chatBg
-                    VStack(spacing: 8) {
-                        Image(systemName: "lock.shield").font(.system(size: 44)).foregroundColor(theme.secondary.opacity(0.5))
-                        Text("Stillpost for macOS").font(.title3.weight(.medium)).foregroundColor(theme.secondary)
-                        Text("Pick a chat, or start one by address.").font(.callout).foregroundColor(theme.secondary.opacity(0.7))
+                ChatListPane(model: model, theme: theme, selected: Binding(
+                    get: { model.selectedConversation },
+                    set: { model.selectedConversation = $0 }))
+                if model.railTab == 0, let sel = model.selectedConversation, let conv = model.vault.conversations[sel] {
+                    ChatView(model: model, conv: conv, theme: theme)
+                } else {
+                    ZStack {
+                        theme.chatBg
+                        VStack(spacing: 12) {
+                            BrandMark(size: 88)
+                            Text("Stillpost for macOS").font(.title3.weight(.medium)).foregroundColor(theme.text)
+                            Text("Pick a chat, or start one by address.").font(.callout).foregroundColor(theme.secondary.opacity(0.7))
+                        }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .task { await liveLoop() }
@@ -121,9 +125,11 @@ struct ChatView: View {
                     .foregroundColor(.white)
                     .frame(width: 34, height: 34)
                     .background(Circle().fill(theme.accent))
+                    .accessibilityLabel(Text("Send message"))
             }
             .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
             .buttonStyle(.plain)
+            .accessibilityIdentifier("send")
             .accessibilityLabel("Send")
         }
         .padding(.horizontal, 12)
@@ -232,42 +238,5 @@ struct BubbleShape: Shape {
         p.addArc(tangent1End: CGPoint(x: r.minX, y: r.minY), tangent2End: CGPoint(x: r.minX + tl, y: r.minY), radius: tl)
         p.closeSubpath()
         return p
-    }
-}
-
-/// A minimal settings pane for the gear tab: relay facts and the
-/// address to share, until the full settings surface lands.
-struct SettingsPane: View {
-    let model: AppModel
-    let theme: Theme
-    @AppStorage("sp-theme") private var themeChoice = ThemeChoice.auto.rawValue
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Settings").font(.title3.weight(.bold)).foregroundColor(theme.text)
-            if let relay = model.relay, relay.account != nil {
-                LabeledContent("Relay", value: relay.host).font(.callout).foregroundColor(theme.text)
-                LabeledContent("You are", value: model.addressOf(relay)).font(.callout).foregroundColor(theme.text)
-                Text("Share your address so people can write to you. Letters are end-to-end encrypted; the relay stores only opaque ciphertext.")
-                    .font(.caption).foregroundColor(theme.secondary)
-            }
-            Divider().background(theme.secondary.opacity(0.3))
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Theme").font(.headline).foregroundColor(theme.text)
-                Picker("Theme", selection: $themeChoice) {
-                    ForEach(ThemeChoice.allCases) { c in
-                        Text(c.label).tag(c.rawValue)
-                    }
-                }
-                .pickerStyle(.menu)
-                .frame(width: 280)
-                Text("Catppuccin Mocha, Macchiato and Frappé for the dark hours, Latte for the light. Auto follows the system.")
-                    .font(.caption).foregroundColor(theme.secondary)
-            }
-            Spacer()
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(theme.chatBg)
     }
 }
