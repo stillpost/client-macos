@@ -230,6 +230,7 @@ struct DevicesPane: View {
     @State private var pending: AppModel.PairingRequestInfo?
     @State private var busy = false
     @State private var error = ""
+    @State private var adoptCode = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -311,8 +312,14 @@ struct DevicesPane: View {
 
     private func refresh() async {
         devices = (try? await model.ownDevices()) ?? []
-        guard let s = session, pending == nil else { return }
-        if let req = try? await model.pairingPoll(s) { pending = req }
+        // Poll the beacon while a pairing session is open: a request
+        // can arrive any time in the next ten minutes.
+        guard let s = session else { return }
+        for _ in 0..<240 {
+            if pending != nil || session == nil { return }
+            if let req = try? await model.pairingPoll(s) { pending = req; return }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+        }
     }
 }
 

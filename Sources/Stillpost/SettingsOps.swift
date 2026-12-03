@@ -319,3 +319,40 @@ extension AppModel {
         vault.save()
     }
 }
+
+// MARK: - Reverse pairing (§18.3, both directions)
+
+extension AppModel {
+    /// Newcomer side: mint a code locally (no account, no relay call)
+    /// and show it; the account holder answers by publishing its beacon
+    /// under this code's beacon key. The poll is `linkProbe`, which
+    /// keeps saying PAIRING_NOT_FOUND until the holder answers.
+    func pairingStartLocal() throws -> PairingSession {
+        let s = try Core.callObject("pairing_new")
+        return PairingSession(code: s["code"] as? String ?? "",
+                              secret: s["secret"] as? String ?? "",
+                              beaconKey: s["beacon_key"] as? String ?? "")
+    }
+
+    /// Holder side: adopt a code the NEW device generated. Recovers the
+    /// beacon key from the code and publishes this account's beacon
+    /// under it; the newcomer's poll then finds the account and the
+    /// normal request/approve flow takes over.
+    func pairingAdopt(code: String) async throws -> PairingSession {
+        guard let relay = relay, let id = identity, relay.account != nil else {
+            throw RelayError.unreachable("No account on this relay.")
+        }
+        let key = try Core.callObject("pairing_key", ["code": code])
+        let session = PairingSession(code: key["code"] as? String ?? code,
+                                     secret: key["secret"] as? String ?? "",
+                                     beaconKey: key["beacon_key"] as? String ?? "")
+        let beacon = try Core.callObject("pairing_beacon_new", [
+            "identity": JSONValue.of(id),
+            "username": relay.account!.username,
+            "secret": session.secret,
+            "now": Int(Date().timeIntervalSince1970),
+        ])["beacon"] as? String ?? ""
+        _ = try await RelayTransport.control(id, relay.info, relay.url, Op.pairingOpen, ["beacon_key": session.beaconKey, "beacon": beacon])
+        return session
+    }
+}
