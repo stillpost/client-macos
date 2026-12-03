@@ -9,6 +9,7 @@
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleExecutable</key><string>Stillpost</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHumanReadableCopyright</key><string>Apache License 2.0</string>
     <key>NSCameraUsageDescription</key><string>Video calls need the camera. Frames are encrypted before they leave this device.</string>
