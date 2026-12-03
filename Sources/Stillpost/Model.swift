@@ -1,0 +1,67 @@
+// The vault: every secret this device holds, persisted as one JSON
+// document in Application Support with complete file protection. The
+// Keychain-backed store is the next hardening step; this file says so
+// honestly rather than pretending.
+
+import Foundation
+
+struct Contact: Codable {
+    let id: String // address on the relay, e.g. "sam@host"
+    let accountId: String
+    let rootSpki: String
+    var username: String
+    var verified: Bool = false
+}
+
+struct Message: Codable, Identifiable {
+    var id: String
+    let from: String // "me" or the sender's account id
+    let text: String
+    let at: Int
+    var state: String // sending | sent | failed
+}
+
+struct Conversation: Codable, Identifiable {
+    let id: String // the contact's address
+    let relayId: String
+    let contactId: String
+    var messages: [Message] = []
+    var updatedAt: Int = 0
+}
+
+struct Vault: Codable {
+    var identity: Identity?
+    var relays: [Relay] = []
+    var contacts: [String: Contact] = [:] // by address
+    var conversations: [String: Conversation] = [:] // by address
+    /// Where this vault persists. Tests and smoke runs point this at a
+    /// temp directory so they can never touch a real user's vault.
+    var dir: URL? = Vault.defaultDir()
+
+    static func defaultDir() -> URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("Stillpost", isDirectory: true)
+    }
+
+    static func load() -> Vault {
+        var v = Vault()
+        guard let dir = v.dir,
+              let data = try? Data(contentsOf: dir.appendingPathComponent("vault.json"), options: .mappedIfSafe),
+              let loaded = try? JSONDecoder().decode(Vault.self, from: data) else { return v }
+        return loaded
+    }
+
+    func save() {
+        guard let dir else { return }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(self) {
+            try? data.write(to: dir.appendingPathComponent("vault.json"), options: [.atomic, .completeFileProtection])
+        }
+    }
+}
+
+// Persistence note (§5 platform commitments): the vault holds root and
+// signing seeds — the account itself. Complete file protection encrypts
+// it at rest until first unlock, but the Keychain (Secure Enclave-backed
+// where available) is where these seeds belong; moving them there is the
+// next milestone's first commit, before anything public ships.

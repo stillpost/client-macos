@@ -1,0 +1,185 @@
+// Relay transport for the macOS client. The wire contract is the web
+// client's, exactly: descriptors are fetched, control envelopes are built
+// and verified by the core, HTTP status only signals transport failure
+// (§9.8). Live delivery is one WebSocket per relay; every frame an
+// envelope (§15.6).
+
+import Foundation
+import SPCore
+
+struct RelayInfo: Codable {
+    let server_id: String
+    let root_fingerprint: String
+    let service_signing_spki: String
+    let service_encryption_spki: String
+    let base_url: String
+    let sequence: Int
+    let expires_at: Int
+    let descriptor: String
+    let vapid_public_key: String?
+}
+
+struct Relay: Codable {
+    let id: String
+    let url: String
+    let host: String
+    let info: RelayInfo
+    var account: Account?
+}
+
+struct Account: Codable {
+    let username: String
+    var prekeys: [Prekey]
+    let createdAt: Int
+}
+
+struct Prekey: Codable {
+    let seed: String
+    let ski: String
+    let expires_at: Int
+}
+
+struct Identity: Codable {
+    let root_seed: String
+    let sign_seed: String
+    let enc_seed: String
+    let device_id: String
+    let account_id: String
+    let root_spki: String
+    let signing_spki: String
+    let encryption_spki: String
+}
+
+enum RelayError: Error, LocalizedError {
+    case unreachable(String)
+    case transport(String)
+    case status(String, String)
+
+    var errorDescription: String? {
+        switch self {
+        case let .unreachable(m): return m
+        case let .transport(m): return m
+        case let .status(name, m): return m.isEmpty ? name : m
+        }
+    }
+}
+
+enum RelayTransport {
+    /// Normalizes "relay.example.org" into a base URL, localhost plain.
+    static func normalizeUrl(_ input: String) -> String {
+        var s = input.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if !s.hasPrefix("http://") && !s.hasPrefix("https://") {
+            let local = s.lowercased().hasPrefix("localhost") || s.lowercased().hasPrefix("127.")
+                || s.lowercased().hasPrefix("[::1]")
+            s = (local ? "http://" : "https://") + s
+        }
+        return URL(string: s)!.absoluteString
+    }
+
+    static func fetchDescriptor(_ baseUrl: String) async throws -> (url: String, info: RelayInfo, host: String) {
+        guard let url = URL(string: baseUrl + "/v1/descriptor") else {
+            throw RelayError.unreachable("That address doesn't parse.")
+        }
+        let (data, resp): (Data, URLResponse)
+        do {
+            (data, resp) = try await URLSession.shared.data(from: url)
+        } catch {
+            throw RelayError.unreachable("Couldn't reach \(baseUrl). Check the address and that the relay is running.")
+        }
+        guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
+            throw RelayError.unreachable("\(baseUrl) answered \((resp as? HTTPURLResponse)?.statusCode ?? 0). It doesn't look like a Stillpost relay.")
+        }
+        let descriptor = data.map { String(format: "%02x", $0) }.joined()
+        let info = try Core.callObject("verify_descriptor", ["descriptor": descriptor, "now": Int(Date().timeIntervalSince1970)])
+        let decoded = try JSONDecoder().decode(RelayInfo.self, from: JSONSerialization.data(withJSONObject: info))
+        // The address host includes the port when present (JS URL.host
+        // semantics, which the wire's address format follows): 127.0.0.1:8443,
+        // not 127.0.0.1.
+        let parsed = URL(string: decoded.base_url)!
+        let host = parsed.port.map { "\(parsed.host ?? baseUrl):\($0)" } ?? parsed.host ?? baseUrl
+        return (baseUrl, decoded, host)
+    }
+
+    /// One control operation: build the envelope in the core, POST it,
+    /// have the core verify the response. Returns the body object.
+    static func control(_ identity: Identity, _ info: RelayInfo, _ base: String, _ op: Int,
+                        _ body: [String: Any] = [:]) async throws -> [String: Any] {
+        let req = try Core.callObject("control_request", [
+            "identity": JSONValue.of(identity),
+            "relay": JSONValue.of(info),
+            "op": op,
+            "body": body,
+            "now": Int(Date().timeIntervalSince1970),
+        ])
+        guard let blob = req["blob"] as? String, let requestId = req["request_id"] as? String,
+              let bytes = Data(hex: blob) else {
+            throw RelayError.transport("The core could not build a request envelope.")
+        }
+        guard let url = URL(string: base + "/v1/control") else {
+            throw RelayError.unreachable("Bad relay address.")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.httpBody = bytes
+        let (respData, resp): (Data, URLResponse)
+        do {
+            (respData, resp) = try await URLSession.shared.data(for: request)
+        } catch {
+            throw RelayError.unreachable("Couldn't reach \(base).")
+        }
+        guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
+            throw RelayError.transport("The relay rejected the request (HTTP \((resp as? HTTPURLResponse)?.statusCode ?? 0)).")
+        }
+        let respHex = respData.map { String(format: "%02x", $0) }.joined()
+        let out = try Core.callObject("control_response", [
+            "identity": JSONValue.of(identity),
+            "relay": JSONValue.of(info),
+            "op": op,
+            "request_id": requestId,
+            "blob": respHex,
+        ])
+        guard let status = out["status"] as? Int else {
+            throw RelayError.transport("The relay's answer could not be verified.")
+        }
+        if status != 0 {
+            let name = out["status_name"] as? String ?? "STATUS_\(status)"
+            throw RelayError.status(name, "")
+        }
+        return out["body"] as? [String: Any] ?? [:]
+    }
+}
+
+extension Data {
+    init?(hex: String) {
+        let chars = Array(hex.utf8)
+        guard chars.count % 2 == 0 else { return nil }
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(chars.count / 2)
+        func nibble(_ c: UInt8) -> UInt8? {
+            switch c {
+            case 0x30...0x39: return c - 0x30
+            case 0x61...0x66: return c - 0x61 + 10
+            case 0x41...0x46: return c - 0x41 + 10
+            default: return nil
+            }
+        }
+        var i = 0
+        while i < chars.count {
+            guard let hi = nibble(chars[i]), let lo = nibble(chars[i + 1]) else { return nil }
+            bytes.append(hi << 4 | lo)
+            i += 2
+        }
+        self.init(bytes)
+    }
+}
+
+/// Bridges Swift values into the JSON-shaped dictionaries the core's
+/// dispatch expects without stringifying through Data each time.
+enum JSONValue {
+    static func of<T: Encodable>(_ value: T) -> Any {
+        guard let data = try? JSONEncoder().encode(value),
+              let obj = try? JSONSerialization.jsonObject(with: data) else { return NSNull() }
+        return obj
+    }
+}

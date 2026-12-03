@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Stillpost</string>
+    <key>CFBundleDisplayName</key><string>Stillpost</string>
+    <key>CFBundleIdentifier</key><string>dev.stillpost.mac</string>
+    <key>CFBundleVersion</key><string>0.1.0</string>
+    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleExecutable</key><string>Stillpost</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>NSHumanReadableCopyright</key><string>Apache License 2.0</string>
+    <key>NSCameraUsageDescription</key><string>Video calls need the camera. Frames are encrypted before they leave this device.</string>
+    <key>NSMicrophoneUsageDescription</key><string>Calls need the microphone. Audio is encrypted before it leaves this device.</string>
+</dict>
+</plist>
