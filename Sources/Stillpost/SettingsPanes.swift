@@ -9,11 +9,6 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import SPCore
 
-/// The web client's origin, where a scanned pairing link lands. The
-/// typed code always works too; this only points a camera somewhere
-/// that can act on it.
-let pairingWebOrigin = "https://web.stillpost.dev"
-
 /// A QR code rendered natively with CoreImage - no third-party code.
 struct QRCodeView: View {
     let text: String
@@ -172,7 +167,7 @@ struct ProfilePane: View {
                             if let r = model.relay { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(model.addressOf(r), forType: .string) }
                         }
                         .buttonStyle(.bordered)
-                        Text("Scanning opens Stillpost on a device that has it; the plain address works everywhere.")
+                        Text("Scanning with any Stillpost client opens the address; the plain address works everywhere.")
                             .font(.caption).foregroundColor(theme.secondary)
                     }
                 }
