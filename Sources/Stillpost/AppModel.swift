@@ -181,7 +181,14 @@ final class AppModel {
                 throw RelayError.status("UNTRUSTED_CONTACT", "This address now belongs to a different account. Nothing was sent.")
             }
             let devices = b["devices"] as? [[String: Any]] ?? []
-            let ready = devices.filter { $0["prekey_spki"] != nil }
+            var ready = devices.filter { $0["prekey_spki"] != nil }
+            if ready.isEmpty, b["account_id"] as? String == id.account_id {
+                // Sending to ourselves with an empty pool is fixable here:
+                // top up and look again once.
+                await replenish(force: true)
+                let again = try await lookup(address)
+                ready = ((again["devices"] as? [[String: Any]]) ?? []).filter { $0["prekey_spki"] != nil }
+            }
             guard !ready.isEmpty else {
                 throw RelayError.status("PREKEYS_EXHAUSTED", "The recipient has no fresh keys right now. Nothing was sent; try again after they come online.")
             }
@@ -357,6 +364,11 @@ final class AppModel {
         let itemsData = try JSONSerialization.data(withJSONObject: body["items"] ?? [])
         let items = try JSONDecoder().decode([FetchItem].self, from: itemsData)
         try await handle(items)
+        // The relay reports the pool level with every fetch (§13): trust
+        // it over the local list.
+        if let left = body["prekeys_left"] as? Int {
+            await replenish(relayLeft: left)
+        }
         return items.count
     }
 
@@ -465,15 +477,20 @@ final class AppModel {
         await replenish()
     }
 
-    /// Tops the one-time prekey pool back up when it runs low.
-    func replenish() async {
+    /// Tops the one-time prekey pool back up when it runs low. The
+    /// relay's `prekeys_left` is authoritative when known: the local
+    /// list can drift (restore, erase, expiry on the relay side) and a
+    /// device that trusts only its own list goes quiet exactly when it
+    /// is needed most.
+    func replenish(force: Bool = false, relayLeft: Int? = nil) async {
         guard let relay = relay, let id = identity, var acct = relay.account else { return }
         let fresh = acct.prekeys.filter { $0.expires_at > Int(Date().timeIntervalSince1970) }
-        guard fresh.count < PREKEY_TARGET else { return }
+        let have = relayLeft ?? fresh.count
+        if !force, have >= PREKEY_TARGET { acct.prekeys = fresh; vault.relays[relayIndex].account?.prekeys = fresh; vault.save(); return }
         acct.prekeys = fresh
         var records: [String] = []
         var keep: [Prekey] = fresh
-        let need = PREKEY_TARGET - fresh.count
+        let need = max(0, PREKEY_TARGET - have)
         for _ in 0..<need {
             guard let p = try? Core.callObject("new_prekey", ["identity": JSONValue.of(id), "now": Int(Date().timeIntervalSince1970), "ttl": PREKEY_TTL]) else { break }
             keep.append(Prekey(seed: p["seed"] as? String ?? "", ski: p["ski"] as? String ?? "", expires_at: p["expires_at"] as? Int ?? 0))

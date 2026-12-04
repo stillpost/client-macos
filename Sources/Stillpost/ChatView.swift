@@ -348,9 +348,11 @@ struct Bubble: View {
                         .padding(6)
                         .background(RoundedRectangle(cornerRadius: 6).fill(theme.header))
                         .frame(maxWidth: 320)
-                        .offset(y: 22)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .offset(y: 24)
                 }
             }
+            .padding(.bottom, m.state == "failed" && !(m.error ?? "").isEmpty ? 26 : 0)
             if m.from != "me" { Spacer(minLength: 70) }
         }
     }
