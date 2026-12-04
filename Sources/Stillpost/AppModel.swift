@@ -25,6 +25,10 @@ enum Op {
 }
 
 let PREKEY_TARGET = 100
+/// Replenish only below this mark, and always upload a full pool: the
+/// relay REPLACES the unreserved pool on every upload (§13.1), so a
+/// small top-up would swap a healthy pool for a tiny one.
+let PREKEY_LOW_WATER = 20
 let PREKEY_TTL = 14 * 86400
 let MESSAGE_TTL = 7 * 86400
 
@@ -191,7 +195,7 @@ final class AppModel {
             if ready.isEmpty, b["account_id"] as? String == id.account_id {
                 // Sending to ourselves with an empty pool is fixable here:
                 // top up and look again once.
-                await replenish(force: true)
+                try await replenish(force: true)
                 let again = try await lookup(address)
                 ready = ((again["devices"] as? [[String: Any]]) ?? []).filter { $0["prekey_spki"] != nil }
             }
@@ -374,7 +378,7 @@ final class AppModel {
         // The relay reports the pool level with every fetch (§13): trust
         // it over the local list.
         if let left = body["prekeys_left"] as? Int {
-            await replenish(relayLeft: left)
+            try? await replenish(relayLeft: left)
         }
         await healOwnPrekeys()
         return items.count
@@ -482,7 +486,7 @@ final class AppModel {
             _ = try? await RelayTransport.control(id, relay.info, relay.url, Op.ack, ["message_ids": acks])
         }
         // Keep the pool healthy after consumption (§13).
-        await replenish()
+        try? await replenish()
     }
 
     /// Re-uploads this device's prekeys when its own directory entry
@@ -498,7 +502,7 @@ final class AppModel {
         guard let me = (b["devices"] as? [[String: Any]])?.first(where: { $0["device_id"] as? String == id.device_id }) else { return }
         let pk = me["prekey_spki"] as? String
         if pk == nil || pk!.isEmpty || (try? Core.callObject("fingerprint", ["spki": pk!])) == nil {
-            await replenish(force: true)
+            try? await replenish(force: true)
         }
     }
 
@@ -507,22 +511,29 @@ final class AppModel {
     /// list can drift (restore, erase, expiry on the relay side) and a
     /// device that trusts only its own list goes quiet exactly when it
     /// is needed most.
-    func replenish(force: Bool = false, relayLeft: Int? = nil) async {
+    func replenish(force: Bool = false, relayLeft: Int? = nil) async throws {
         guard let relay = relay, let id = identity, var acct = relay.account else { return }
         let fresh = acct.prekeys.filter { $0.expires_at > Int(Date().timeIntervalSince1970) }
         let have = relayLeft ?? fresh.count
-        if !force, have >= PREKEY_TARGET { acct.prekeys = fresh; vault.relays[relayIndex].account?.prekeys = fresh; vault.save(); return }
+        // Uploads replace the relay-side pool, so a replenish is only
+        // worth doing below the low-water mark, and it always publishes
+        // a full target pool - never a delta.
+        if !force, have >= PREKEY_LOW_WATER { acct.prekeys = fresh; vault.relays[relayIndex].account?.prekeys = fresh; vault.save(); return }
         acct.prekeys = fresh
         var records: [String] = []
         var keep: [Prekey] = fresh
-        let need = max(0, PREKEY_TARGET - have)
+        let need = PREKEY_TARGET
         for _ in 0..<need {
             guard let p = try? Core.callObject("new_prekey", ["identity": JSONValue.of(id), "now": Int(Date().timeIntervalSince1970), "ttl": PREKEY_TTL]) else { break }
             keep.append(Prekey(seed: p["seed"] as? String ?? "", ski: p["ski"] as? String ?? "", expires_at: p["expires_at"] as? Int ?? 0))
             records.append(p["record"] as? String ?? "")
         }
         if !records.isEmpty {
-            _ = try? await RelayTransport.control(id, relay.info, relay.url, Op.prekeyUpload, ["prekeys": records])
+            // The wire body key for op 3 is "records" (label 0) - the
+            // register op's "prekeys" key is a different label. A wrong
+            // key here failed the whole upload silently and left this
+            // device unreceivable while the vault piled up fresh keys.
+            _ = try await RelayTransport.control(id, relay.info, relay.url, Op.prekeyUpload, ["records": records])
             vault.relays[relayIndex].account?.prekeys = keep
             vault.save()
         }

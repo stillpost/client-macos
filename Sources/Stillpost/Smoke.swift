@@ -238,7 +238,7 @@ extension Smoke {
             v.dir = FileManager.default.temporaryDirectory.appendingPathComponent("probe-\(UUID().uuidString)")
             let model = AppModel(vault: v)
             try await model.addRelay(host: host)
-            try await model.createAccount(handle: "px" + String(Int.random(in: 1000...9999)))
+            try await model.createAccount(handle: "qx" + String(Int.random(in: 100000...999999)))
             guard let relay = model.relay, let id = model.identity else {
                 print("probe: registration failed")
                 return 1
@@ -279,6 +279,19 @@ extension Smoke {
                     print("probe:   seal to \(String((d["device_id"] as? String ?? "?").prefix(12)))… FAILED: \(error)")
                 }
             }
+            // Prove the replenish loop: upload fresh prekeys with the
+            // wire's "records" key, then confirm the entry advertises one.
+            var records: [String] = []
+            for _ in 0..<5 {
+                if let p = try? Core.callObject("new_prekey", ["identity": JSONValue.of(id), "now": Int(Date().timeIntervalSince1970), "ttl": 14 * 86400]) {
+                    records.append(p["record"] as? String ?? "")
+                }
+            }
+            _ = try await RelayTransport.control(id, relay.info, relay.url, Op.prekeyUpload, ["records": records])
+            let me = try await RelayTransport.control(id, relay.info, relay.url, Op.lookup, ["address": model.addressOf(relay)])
+            let mine = ((me["devices"] as? [[String: Any]]) ?? []).first { $0["device_id"] as? String == id.device_id }
+            let myPk = mine?["prekey_spki"] as? String
+            print("probe: after upload, own entry prekey: \(myPk.map { "len=\($0.count / 2)B parses=\((try? Core.callObject("fingerprint", ["spki": $0])) != nil)" } ?? "still none")")
             _ = try? await RelayTransport.control(id, relay.info, relay.url, Op.accountDelete, [:])
             print("probe: throwaway deleted")
             return 0
