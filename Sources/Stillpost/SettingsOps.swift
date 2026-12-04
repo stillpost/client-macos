@@ -570,8 +570,20 @@ extension AppModel {
             await adoptOwnProfile(record: b["profile"] as? String)
         }
         for contact in vault.contacts.values {
-            guard contact.accountId != id.account_id else { continue }
             let addr = contact.id
+            if contact.accountId == id.account_id {
+                // The self contact (note-to-self) wears this account's own
+                // profile: name and avatar from the cache we just adopted.
+                if var c = vault.contacts[addr] {
+                    let name = relay.account?.profile?["name"] ?? ""
+                    if !name.isEmpty { c.displayName = name }
+                    c.avatar = relay.account?.avatar
+                    c.avatarData = relay.account?.avatarData
+                    c.verifiedAt = c.verifiedAt ?? Int(Date().timeIntervalSince1970)
+                    vault.contacts[addr] = c
+                }
+                continue
+            }
             if let b = try? await RelayTransport.control(id, relay.info, relay.url, Op.lookup, ["address": addr]) {
                 if let record = b["profile"] as? String {
                     await ingestSenderProfile(record, root: contact.rootSpki, address: addr)

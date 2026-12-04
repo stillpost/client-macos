@@ -489,16 +489,22 @@ struct AttachmentBubble: View {
             Label(att.error ?? "This file failed to transfer.", systemImage: "exclamationmark.triangle")
                 .font(.caption).foregroundColor(.red)
         } else if let image = preview {
+            // Images show inline at once: the verified thumb from the
+            // manifest, or the full bytes once downloaded. Click opens
+            // the full-size file.
             Button {
                 open()
             } label: {
                 Image(nsImage: image)
-                    .resizable().scaledToFill()
-                    .frame(maxWidth: 260, maxHeight: 200)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: 300, maxHeight: 260)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.secondary.opacity(0.25), lineWidth: 1))
             }
             .buttonStyle(.plain)
             .disabled(busy)
+            .help(busy ? "Downloading…" : "Open full size")
         } else {
             Button {
                 open()
