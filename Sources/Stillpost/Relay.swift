@@ -102,10 +102,26 @@ enum RelayTransport {
 
     /// One control operation: build the envelope in the core, POST it,
     /// have the core verify the response. Returns the body object.
+    /// Control as an unregistered device: the fresh device-key dict a
+    /// pairing flow holds (no account fields yet). The web passes the
+    /// same object straight through; decoding it as a full Identity
+    /// fails on missing root_seed/account_id.
+    static func controlDevice(_ device: [String: Any], _ info: RelayInfo, _ base: String, _ op: Int,
+                              _ body: [String: Any] = [:]) async throws -> [String: Any] {
+                try await controlRaw(device, info, base, op, body)
+    }
+
     static func control(_ identity: Identity, _ info: RelayInfo, _ base: String, _ op: Int,
                         _ body: [String: Any] = [:]) async throws -> [String: Any] {
+        try await controlRaw(JSONValue.of(identity), info, base, op, body)
+    }
+
+    /// The shared envelope path: build, send, open - identical for a
+    /// full identity and a bare device.
+    private static func controlRaw(_ identityValue: Any, _ info: RelayInfo, _ base: String, _ op: Int,
+                                   _ body: [String: Any]) async throws -> [String: Any] {
         let req = try Core.callObject("control_request", [
-            "identity": JSONValue.of(identity),
+            "identity": identityValue,
             "relay": JSONValue.of(info),
             "op": op,
             "body": body,
@@ -134,7 +150,7 @@ enum RelayTransport {
         }
         let respHex = respData.map { String(format: "%02x", $0) }.joined()
         let out = try Core.callObject("control_response", [
-            "identity": JSONValue.of(identity),
+            "identity": identityValue,
             "relay": JSONValue.of(info),
             "op": op,
             "request_id": requestId,

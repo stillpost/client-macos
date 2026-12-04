@@ -92,6 +92,63 @@ enum Smoke {
             print("smoke failed: \(error.localizedDescription)")
             return 1
         }
+        // Reverse pairing (§18.3): the NEWCOMER mints the code, the
+        // HOLDER answers it, the newcomer confirms and joins. This is
+        // the exact path the onboarding screen drives.
+        do {
+            let holder = b // already holds an account on this relay
+            let newcomer = AppModel(vault: freshVault())
+            try await newcomer.addRelay(host: host)
+
+            let session = try newcomer.pairingStartLocal()
+            check("newcomer minted a code", !session.code.isEmpty && !session.beaconKey.isEmpty)
+
+            // Holder adopts the newcomer's code: publishes its beacon
+            // under the newcomer's beacon key.
+            let adopted = try await holder.pairingAdopt(code: session.code)
+            check("holder adopted the code", adopted.beaconKey == session.beaconKey)
+
+            // Newcomer's poll now finds the account.
+            var probe: AppModel.LinkProbe? = nil
+            var probeErr = ""
+            for _ in 0..<10 {
+                do { probe = try await newcomer.linkProbe(hostInput: host, code: session.code); break }
+                catch { probeErr = String(describing: error); try await Task.sleep(nanoseconds: 1_000_000_000) }
+            }
+            check("newcomer saw the account", probe != nil)
+            if probe == nil { print("    probe error: \(probeErr)") }
+
+            if let probe {
+                // Newcomer confirms: request written, waits for response.
+                async let join: Void = newcomer.linkComplete(probe) { _ in }
+                // Holder polls for the request and approves.
+                var req: AppModel.PairingRequestInfo? = nil
+                var raw = ""
+                for _ in 0..<20 {
+                    if let relay = holder.relay, let id = holder.identity,
+                       let read = try? await RelayTransport.control(id, relay.info, relay.url, Op.pairingRead, ["beacon_key": adopted.beaconKey]) {
+                        raw = String(describing: read.keys.sorted())
+                        if read["request"] != nil { req = try? await holder.pairingPoll(adopted); break }
+                    } else { raw = "read failed" }
+                    try await Task.sleep(nanoseconds: 500_000_000)
+                }
+                print("    holder read keys: \(raw)")
+                check("holder saw the join request", req != nil)
+                if let req {
+                    do { try await holder.pairingApprove(adopted, req) }
+                    catch { print("    approve error: \(error)") }
+                }
+                do { try await join }
+                catch { print("    join error: \(error)") }
+                check("newcomer joined the account", newcomer.identity != nil && newcomer.relay?.account != nil)
+            }
+        } catch {
+            print("reverse pairing failed: \(error)")
+            failures += 1
+            checks += 1
+            print("[\(checks)] reverse pairing: FAIL")
+        }
+
         print(failures == 0 ? "SMOKE OK (\(checks) checks)" : "SMOKE FAILED (\(failures) of \(checks) checks failed)")
         return failures == 0 ? 0 : 1
     }
