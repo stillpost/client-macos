@@ -98,6 +98,11 @@ struct ChatView: View {
                                             NSPasteboard.general.clearContents()
                                             NSPasteboard.general.setString(m.text, forType: .string)
                                         }
+                                        if m.state == "failed" {
+                                            Button("Retry send") {
+                                                Task { await model.retrySend(address: conv.id, messageId: m.id) }
+                                            }
+                                        }
                                         Divider()
                                         Button("Delete for me", role: .destructive) {
                                             model.deleteMessageLocally(convId: conv.id, messageId: m.id)
@@ -114,6 +119,10 @@ struct ChatView: View {
                 }
                 .onAppear {
                     if let last = conv.messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
+                    Task { await model.sendReadReceipt(convId: conv.id) }
+                }
+                .onChange(of: conv.messages.count) { _, _ in
+                    Task { await model.sendReadReceipt(convId: conv.id) }
                 }
             }
             composer
@@ -313,9 +322,17 @@ struct Bubble: View {
                         .font(.system(size: 9.5))
                         .foregroundColor(m.from == "me" ? theme.ownText.opacity(0.6) : theme.secondary)
                     if m.from == "me" {
-                        Image(systemName: m.state == "sent" ? "checkmark" : "clock")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundColor(m.state == "sent" ? theme.secondary : theme.ownText.opacity(0.6))
+                        if m.state == "sent" {
+                            Image(systemName: m.readAt != nil ? "checkmark.circle.fill" : "checkmark")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundColor(m.readAt != nil ? theme.accent : theme.secondary)
+                                .help(m.readAt != nil ? "Read" : "Sent")
+                        } else {
+                            Image(systemName: m.state == "failed" ? "exclamationmark.circle" : "clock")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundColor(m.state == "failed" ? .red : theme.ownText.opacity(0.6))
+                                .help(m.state == "failed" ? (m.error ?? "Failed to send") : "Sending…")
+                        }
                     }
                 }
             }
@@ -323,6 +340,17 @@ struct Bubble: View {
             .padding(.vertical, 5)
             .background(bubbleFill)
             .clipShape(BubbleShape(mine: m.from == "me"))
+            .overlay(alignment: m.from == "me" ? .bottomTrailing : .bottomLeading) {
+                if m.state == "failed", let err = m.error, !err.isEmpty {
+                    Text(err)
+                        .font(.caption2)
+                        .foregroundColor(.red)
+                        .padding(6)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(theme.header))
+                        .frame(maxWidth: 320)
+                        .offset(y: 22)
+                }
+            }
             if m.from != "me" { Spacer(minLength: 70) }
         }
     }

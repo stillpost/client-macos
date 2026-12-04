@@ -246,8 +246,88 @@ final class AppModel {
             }
         } catch {
             lastSendError = error.localizedDescription
-            mark(address, id: msgId) { $0.state = "failed" }
+            mark(address, id: msgId) {
+                $0.state = "failed"
+                $0.error = error.localizedDescription
+            }
         }
+    }
+
+    // MARK: Read receipts (§ signals): ephemeral CT 7 letters, never
+    // stored, never mirrored, never retried.
+
+    /// Conversations this session already receipted, per conversation id.
+    private var receiptedUpTo: [String: String] = [:]
+    private var receiptInFlight: Set<String> = []
+
+    /// Tells the peer how far this device has read. One-to-one only.
+    func sendReadReceipt(convId: String) async {
+        guard let conv = vault.conversations[convId],
+              let relay = relay, let id = identity,
+              let contact = vault.contacts[conv.contactId],
+              contact.accountId != id.account_id, let last = conv.messages.last,
+              last.from != "me" else { return }
+        if receiptedUpTo[convId] == last.id || receiptInFlight.contains(convId) { return }
+        receiptInFlight.insert(convId)
+        defer { receiptInFlight.remove(convId) }
+        do {
+            let b = try await lookup(convId)
+            guard b["account_id"] as? String == contact.accountId else { return }
+            let convId2 = try Core.call("conversation_id", ["a": id.account_id, "b": contact.accountId]) as? String ?? ""
+            // Deterministic CBOR: {0: bstr(n) up-to message id}.
+            let idBytes = Self.bytes(last.id) ?? Data()
+            var raw = Data([0xa1, 0x00, 0x58, UInt8(idBytes.count)])
+            raw.append(idBytes)
+            var envelopes: [String] = []
+            for d in (b["devices"] as? [[String: Any]]) ?? [] {
+                guard let pk = d["prekey_spki"] as? String else { continue }
+                let sealed = try Core.callObject("seal_extension", [
+                    "identity": JSONValue.of(id),
+                    "to": ["account_id": b["account_id"] as? String ?? "", "device_id": d["device_id"] as? String ?? "", "prekey_spki": pk, "server_id": relay.id],
+                    "content_type": 7,
+                    "conversation_id": convId2,
+                    "body": Self.hex(raw),
+                    "now": Int(Date().timeIntervalSince1970),
+                    "ttl": MESSAGE_TTL,
+                ])
+                if let e = sealed["envelope"] as? String { envelopes.append(e) }
+            }
+            guard !envelopes.isEmpty else { return }
+            _ = try await RelayTransport.control(id, relay.info, relay.url, Op.send, ["envelopes": envelopes])
+            receiptedUpTo[convId] = last.id
+        } catch {
+            // Receipts are advisory: a failed one is retried on the next
+            // open, exactly like the web.
+        }
+    }
+
+    /// Applies a received read receipt: {0: bstr(n) up-to id} — own
+    /// letters up to that id get their second tick.
+    func applyReadReceipt(contactAddress: String, bodyHex: String) {
+        guard let raw = Self.bytes(bodyHex), raw.count >= 5,
+              raw[0] == 0xa1, raw[1] == 0x00, raw[2] == 0x58 else { return }
+        let n = Int(raw[3])
+        guard n > 0, 4 + n <= raw.count else { return }
+        let upTo = Self.hex(raw[4..<4 + n])
+        guard var conv = vault.conversations[contactAddress],
+              let idx = conv.messages.firstIndex(where: { $0.id == upTo }) else { return }
+        let at = Int(Date().timeIntervalSince1970)
+        for i in 0...idx where conv.messages[i].from == "me" && conv.messages[i].readAt == nil {
+            conv.messages[i].readAt = at
+        }
+        vault.conversations[contactAddress] = conv
+        vault.save()
+    }
+
+    /// Retries a failed letter with its original text and attachment
+    /// (the web's outbox, manual here): a fresh send under the same
+    /// conversation, replacing the dead bubble.
+    func retrySend(address: String, messageId: String) async {
+        guard let conv = vault.conversations[address],
+              let m = conv.messages.first(where: { $0.id == messageId }) else { return }
+        vault.conversations[address]?.messages.removeAll { $0.id == messageId }
+        vault.save()
+        await send(to: address, m.text, attachment: m.attachment)
     }
 
     private func mark(_ address: String, id: String, _ change: (inout Message) -> Void) {
@@ -327,6 +407,15 @@ final class AppModel {
                 // reaction 10, group 64/65) are protocol traffic, never
                 // rendered: ack them and move on. Rendering them is what
                 // produced columns of empty bubbles.
+                if contentType == 7 {
+                    // The receipt names the conversation by sender, not
+                    // by a username we've resolved yet: derive the address
+                    // from the envelope the same way letters do.
+                    let addr = "\(senderUsername)@\(relay.host)"
+                    applyReadReceipt(contactAddress: addr, bodyHex: msg["body"] as? String ?? "")
+                    if let mid = msg["message_id"] as? String { acks.append(mid) }
+                    continue
+                }
                 if ![1, 2].contains(contentType) {
                     if let mid = msg["message_id"] as? String { acks.append(mid) }
                     continue

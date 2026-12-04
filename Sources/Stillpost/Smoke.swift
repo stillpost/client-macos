@@ -111,6 +111,24 @@ enum Smoke {
                 let plain = try await Attachment.download(b.identity!, b.vault.relays.filter { $0.account != nil }, remote) { _ in }
                 check("attachment bytes verified", plain == fileBytes)
             }
+
+            // Read receipts (§ signals): B writes last, A reads, and
+            // B's own letter earns its second tick. Like the web, a
+            // receipt fires only while the peer's letter is the latest.
+            await b.send(to: addrA, "receipt probe")
+            _ = try? await a.fetchOnce()
+            await a.sendReadReceipt(convId: addrB)
+            var readTick = false
+            for attempt in 0..<10 {
+                _ = try? await b.fetchOnce()
+                readTick = b.vault.conversations[addrA]?.messages.last { $0.text == "receipt probe" }?.readAt != nil
+                if !readTick, attempt == 9 {
+                    print("    [dbg] B msgs: \(b.vault.conversations[addrA]?.messages.suffix(3).map { "\($0.from):\($0.text.prefix(10)):\($0.readAt ?? -1)" } ?? [])")
+                }
+                if readTick { break }
+                try await Task.sleep(nanoseconds: 500_000_000)
+            }
+            check("B saw the read receipt", readTick)
         } catch {
             print("smoke failed: \(error.localizedDescription)")
             return 1
