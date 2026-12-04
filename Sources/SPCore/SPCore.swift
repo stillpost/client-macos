@@ -26,6 +26,10 @@ public enum Core {
     private static func _lastError() -> UnsafePointer<CChar>!
     @_silgen_name("sp_call")
     private static func _call(_ method: UnsafePointer<CChar>!, _ args: UnsafePointer<CChar>!, _ out: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>!) -> Int32
+    @_silgen_name("sp_call_bin")
+    private static func _callBin(_ method: UnsafePointer<CChar>!, _ args: UnsafePointer<CChar>!, _ data: UnsafePointer<UInt8>!, _ dataLen: Int, _ outBin: UnsafeMutablePointer<UnsafeMutablePointer<UInt8>?>!, _ outLen: UnsafeMutablePointer<Int>!) -> Int32
+    @_silgen_name("sp_buf_free")
+    private static func _bufFree(_ p: UnsafeMutableRawPointer?)
     @_silgen_name("sp_string_free")
     private static func _stringFree(_ s: UnsafeMutablePointer<CChar>!)
 
@@ -39,6 +43,39 @@ public enum Core {
             throw CoreError.call("The core returned \(type(of: result)) where an object was expected.")
         }
         return obj
+    }
+
+    /// Binary dispatch (attachments): bulk bytes in, JSON + bulk bytes
+    /// out - the sealed chunk and the transfer request it wraps.
+    public static func callBin(_ method: String, _ args: [String: Any], _ data: Data) throws -> (json: [String: Any], bytes: Data) {
+        guard abiVersion == expectedABI else {
+            throw CoreError.call("The core reports ABI \(abiVersion); this build expects \(expectedABI).")
+        }
+        let argsJSON = (try? JSONSerialization.data(withJSONObject: args))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        var outBin: UnsafeMutablePointer<UInt8>? = nil
+        var outLen = 0
+        let rc = try method.withCString { m in
+            try argsJSON.withCString { a in
+                _callBin(m, a, data.isEmpty ? nil : Array(data), data.count, &outBin, &outLen)
+            }
+        }
+        guard rc == 0 else { throw CoreError.call(String(cString: _lastError())) }
+        var bytes = Data()
+        var json: [String: Any] = [:]
+        if let p = outBin, outLen >= 4 {
+            let all = Data(bytes: p, count: outLen)
+            _bufFree(UnsafeMutableRawPointer(p))
+            // The core frames the result: 4-byte big-endian JSON length,
+            // the JSON object, then the bulk bytes.
+            let n = all.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+            if n > 0, n + 4 <= all.count {
+                if let obj = try? JSONSerialization.jsonObject(with: all[4..<4 + n]),
+                   let dict = obj as? [String: Any] { json = dict }
+            }
+            if all.count > 4 + n { bytes = all[(4 + n)...] }
+        }
+        return (json: json, bytes: bytes)
     }
 
     /// The single JSON dispatch over the core.

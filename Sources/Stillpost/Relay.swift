@@ -86,6 +86,22 @@ enum RelayError: Error, LocalizedError {
 }
 
 enum RelayTransport {
+    /// Raw binary POST to the control endpoint (attachment transfers):
+    /// opaque sealed envelopes, never readable by the relay.
+    static func postRaw(_ url: String, data: Data) async throws -> Data {
+        guard let endpoint = URL(string: url + "/v1/control") else { throw RelayError.unreachable("Bad relay URL.") }
+        var req = URLRequest(url: endpoint)
+        req.httpMethod = "POST"
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        req.httpBody = data
+        req.timeoutInterval = 60
+        let (respData, resp) = try await URLSession.shared.data(for: req)
+        guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
+            throw RelayError.transport("The relay rejected the transfer.")
+        }
+        return respData
+    }
+
     /// Normalizes "relay.example.org" into a base URL, localhost plain.
     static func normalizeUrl(_ input: String) -> String {
         var s = input.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))

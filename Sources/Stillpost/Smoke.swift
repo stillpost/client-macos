@@ -89,6 +89,28 @@ enum Smoke {
             if live == nil { print("    receive error: \(b.lastReceiveError ?? "?")") }
             check("B received the letter live, no fetch", live != nil)
             b.stopStream()
+
+            // An attachment round-trips (§14): sealed chunks on the
+            // relay, verified digest on the far side.
+            let fileBytes = Data("attachment smoke payload \(UUID().uuidString) ".utf8) + Data(repeating: 0x41, count: 4096)
+            let ref = try await Attachment.prepare(fileBytes, name: "smoke.bin", type: "application/octet-stream")
+            await a.send(to: addrB, "here is a file", attachment: ref)
+            if a.vault.conversations[addrB]?.messages.last?.state != "sent" {
+                print("    attachment send error: \(a.lastSendError ?? "?")")
+            }
+            check("A sent the attachment", a.vault.conversations[addrB]?.messages.last?.state == "sent")
+            var withAtt: Message? = nil
+            for _ in 0..<10 {
+                _ = try? await b.fetchOnce()
+                withAtt = b.vault.conversations[addrA]?.messages.last { $0.attachment != nil }
+                if withAtt != nil { break }
+                try await Task.sleep(nanoseconds: 500_000_000)
+            }
+            check("B received the attachment", withAtt != nil)
+            if let remote = withAtt?.attachment {
+                let plain = try await Attachment.download(b.identity!, b.vault.relays.filter { $0.account != nil }, remote) { _ in }
+                check("attachment bytes verified", plain == fileBytes)
+            }
         } catch {
             print("smoke failed: \(error.localizedDescription)")
             return 1

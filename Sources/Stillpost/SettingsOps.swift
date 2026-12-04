@@ -25,8 +25,8 @@ extension AppModel {
     /// the picked image data (any format NSImage can read); 'keep' reuses
     /// the published one; nil removes it. Sequence is time-based like the
     /// web (§31): max(prev+1, now), so a restored device never collides.
-    func publishProfile(_ text: [String: String], avatar: Data? = nil, avatarType: String = "image/png", keepAvatar: Bool = false) async throws {
-        guard let relay = relay, let id = identity else { throw RelayError.unreachable("No account.") }
+    func publishProfile(_ text: [String: String], avatar: Data? = nil, avatarType: String = "image/png", keepAvatar: Bool = false, on target: Relay? = nil) async throws {
+        guard let relay = target ?? relay, let id = identity else { throw RelayError.unreachable("No account.") }
         let b = try await RelayTransport.control(id, relay.info, relay.url, Op.lookup, ["address": addressOf(relay)])
         var sequence = 0
         var prevAvatar: AvatarRef?
@@ -60,9 +60,9 @@ extension AppModel {
         if let upload { body["avatar"] = upload }
         _ = try await RelayTransport.control(id, relay.info, relay.url, Op.profilePublish, body)
         // Adopt our own publish immediately (the sweep would too).
-        await adoptOwnProfile(record: signed["record"] as? String)
+        await adoptOwnProfile(record: signed["record"] as? String, on: relay)
         if let bytes = avatar, let ref = newRef {
-            storeOwnAvatar(ref, bytes: bytes)
+            storeOwnAvatar(ref, bytes: bytes, on: relay)
         }
     }
 
@@ -116,8 +116,8 @@ extension AppModel {
         return data
     }
 
-    func storeOwnAvatar(_ ref: AvatarRef, bytes: Data) {
-        guard let relay = relay, let i = vault.relays.firstIndex(where: { $0.id == relay.id }) else { return }
+    func storeOwnAvatar(_ ref: AvatarRef, bytes: Data, on target: Relay? = nil) {
+        guard let relay = target ?? relay, let i = vault.relays.firstIndex(where: { $0.id == relay.id }) else { return }
         vault.relays[i].account?.avatar = ref
         vault.relays[i].account?.avatarData = bytes
         vault.save()
@@ -387,6 +387,67 @@ extension AppModel {
 
     /// Drops a relay that was appended during onboarding but never got
     /// an account (creation failed or was cancelled).
+    /// The 60-digit safety code two identities derive together; both
+    /// sides must read the same digits in person (§ verification).
+    func safetyCode(contactId: String) async throws -> String {
+        guard let id = identity else { throw RelayError.unreachable("No identity.") }
+        return try Core.call("safety_code", ["a": id.account_id, "b": contactId]) as? String ?? ""
+    }
+
+    // MARK: Conversation ops (context menu, like the web's chat list)
+
+    func pinConversation(_ id: String) {
+        guard var c = vault.conversations[id] else { return }
+        c.pinned = c.pinned == nil ? Int(Date().timeIntervalSince1970) : nil
+        vault.conversations[id] = c
+        vault.save()
+    }
+
+    func archiveConversation(_ id: String) {
+        guard var c = vault.conversations[id] else { return }
+        if c.archivedAt == nil { c.archivedAt = Int(Date().timeIntervalSince1970) } else { c.archivedAt = nil }
+        vault.conversations[id] = c
+        vault.save()
+    }
+
+    /// Deletes the conversation on this device only; the contact's copy
+    /// and the relay's stored letters are untouched.
+    func deleteConversation(_ id: String) {
+        vault.conversations.removeValue(forKey: id)
+        if selectedConversation == id { selectedConversation = nil }
+        vault.save()
+    }
+
+    /// Removes one letter from this device's view only.
+    func deleteMessageLocally(convId: String, messageId: String) {
+        guard var c = vault.conversations[convId] else { return }
+        c.messages.removeAll { $0.id == messageId }
+        vault.conversations[convId] = c
+        vault.save()
+    }
+
+    func unverify(contactId: String) {
+        guard var c = vault.contacts[contactId] else { return }
+        c.verifiedAt = nil
+        vault.contacts[contactId] = c
+        vault.save()
+    }
+
+    func markVerified(contactId: String) {
+        guard var c = vault.contacts[contactId] else { return }
+        c.verifiedAt = Int(Date().timeIntervalSince1970)
+        vault.contacts[contactId] = c
+        vault.save()
+    }
+
+    /// Device-side forget: this Mac stops using the relay. The account
+    /// on the relay stays until deleted (danger zone of the account).
+    func forgetRelay(host: String) {
+        guard vault.relays.count > 1 else { return }
+        vault.relays.removeAll { $0.host == host }
+        vault.save()
+    }
+
     func forgetUnclaimedRelay(host: String) {
         vault.relays.removeAll { $0.host == host && $0.account == nil }
         vault.save()
@@ -440,8 +501,8 @@ extension AppModel {
     /// Adopts a profile record published by any device of this account:
     /// verify against our own root, then accept only if it advances the
     /// sequence we already hold.
-    func adoptOwnProfile(record: String?) async {
-        guard let record, !record.isEmpty, let relay = relay, let id = identity,
+    func adoptOwnProfile(record: String?, on target: Relay? = nil) async {
+        guard let record, !record.isEmpty, let relay = target ?? relay, let id = identity,
               relay.account != nil else { return }
         guard let p = try? Core.callObject("verify_profile", ["root_spki": id.root_spki, "record": record]),
               let seq = p["sequence"] as? Int else { return }
@@ -464,7 +525,7 @@ extension AppModel {
         vault.save()
         if let ref, vault.relays[i].account?.avatarData == nil,
            let bytes = await fetchAvatar(accountId: id.account_id, ref: ref) {
-            storeOwnAvatar(ref, bytes: bytes)
+            storeOwnAvatar(ref, bytes: bytes, on: relay)
         }
     }
 

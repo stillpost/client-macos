@@ -12,13 +12,27 @@ import SPCore
 /// A QR code rendered natively with CoreImage - no third-party code.
 struct QRCodeView: View {
     let text: String
+    var size: CGFloat = 180
     var body: some View {
-        Image(nsImage: QRCodeView.image(for: text) ?? NSImage())
-            .interpolation(.none)
-            .resizable()
-            .scaledToFit()
-            .frame(width: 180, height: 180)
-            .accessibilityLabel("Pairing QR code")
+        ZStack {
+            Image(nsImage: QRCodeView.image(for: text) ?? NSImage())
+                .interpolation(.none)
+                .resizable()
+                .scaledToFit()
+                .frame(width: size, height: size)
+            if let mark = NSImage(named: "stillpost-mark") ?? QRCodeView.markImage() {
+                // The brand mark uses the quiet center: kept under ~20%
+                // of the code so error correction (level M) still reads it.
+                Image(nsImage: mark)
+                    .interpolation(.high)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: size * 0.2, height: size * 0.2)
+                    .background(RoundedRectangle(cornerRadius: size * 0.05).fill(Color.white))
+                    .padding(size * 0.015)
+            }
+        }
+        .accessibilityLabel("QR code")
     }
 
     static func image(for text: String) -> NSImage? {
@@ -30,6 +44,12 @@ struct QRCodeView: View {
         let scaled = output.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         guard let cg = CIContext().createCGImage(scaled, from: scaled.extent) else { return nil }
         return NSImage(cgImage: cg, size: NSSize(width: scaled.extent.width, height: scaled.extent.height))
+    }
+
+    /// The bundled mark, by resource path when the asset catalog misses.
+    static func markImage() -> NSImage? {
+        guard let p = Bundle.main.path(forResource: "stillpost-mark", ofType: "png") else { return nil }
+        return NSImage(contentsOfFile: p)
     }
 }
 
@@ -45,6 +65,7 @@ struct SettingsSurface: View {
         ("devices", "Devices", "laptopcomputer.and.iphone"),
         ("notifications", "Notifications", "bell"),
         ("preferences", "Preferences", "switch.2"),
+        ("stickers", "Stickers & emoji", "face.dashed"),
         ("blocked", "Blocked", "hand.raised"),
         ("backup", "Backup", "externaldrive"),
         ("relay", "Relay", "server.rack"),
@@ -91,6 +112,7 @@ struct SettingsSurface: View {
                     case "devices": DevicesPane(model: model, theme: theme)
                     case "notifications": NotificationsPane(theme: theme)
                     case "preferences": PreferencesPane(model: model, theme: theme)
+                    case "stickers": StickersPane(model: model, theme: theme)
                     case "blocked": BlockedPane(model: model, theme: theme)
                     case "backup": BackupPane(model: model, theme: theme)
                     case "relay": RelayPane(model: model, theme: theme)
@@ -136,14 +158,38 @@ struct ProfilePane: View {
     /// published one untouched.
     @State private var pickedAvatar: NSImage?
     @State private var removeAvatar = false
+    /// Which relay's profile this pane edits (§31: per-relay profiles).
+    @State private var relayId: String?
+
+    /// The relay whose profile this pane edits; defaults to the first.
+    private var selectedRelay: Relay? {
+        model.vault.relays.first { $0.id == relayId } ?? model.relay
+    }
 
     /// The per-relay cached profile: whichever device published last
     /// wins, and the sweep keeps it current (§31).
-    private var cached: [String: String] { model.relay?.account?.profile ?? [:] }
+    private var cached: [String: String] { selectedRelay?.account?.profile ?? [:] }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionTitle("Profile", theme)
+            if model.vault.relays.count > 1 {
+                HStack(spacing: 8) {
+                    Text("Relay").font(.caption).foregroundColor(theme.secondary)
+                    Picker("", selection: Binding(
+                        get: { selectedRelay?.id ?? "" },
+                        set: { rid in
+                            relayId = rid
+                            apply(model.vault.relays.first { $0.id == rid }?.account?.profile ?? [:])
+                        })) {
+                        ForEach(model.vault.relays, id: \.id) { r in
+                            Text(r.host).tag(r.id)
+                        }
+                    }
+                    .frame(width: 220)
+                    .labelsHidden()
+                }
+            }
             note("Published to this relay, signed by your account root. Your other devices adopt it from the relay; people can still rename you for themselves.", theme)
             HStack(spacing: 14) {
                 avatarPreview
@@ -155,7 +201,7 @@ struct ProfilePane: View {
                         if pickedAvatar != nil || removeAvatar {
                             Button("Undo") { pickedAvatar = nil; removeAvatar = false }
                                 .buttonStyle(.bordered)
-                        } else if model.relay?.account?.avatar != nil {
+                        } else if selectedRelay?.account?.avatar != nil {
                             Button("Remove") { removeAvatar = true }
                                 .buttonStyle(.bordered)
                         }
@@ -208,7 +254,8 @@ struct ProfilePane: View {
                             try await model.publishProfile([
                                 "name": name, "pronouns": pronouns, "location": location,
                                 "description": description, "url": url,
-                            ], avatar: pickedAvatar.map { Self.png($0) }, keepAvatar: pickedAvatar == nil && !removeAvatar)
+                            ], avatar: pickedAvatar.map { Self.png($0) }, keepAvatar: pickedAvatar == nil && !removeAvatar,
+                               on: selectedRelay)
                             pickedAvatar = nil; removeAvatar = false
                             saved = true
                         } catch let err { self.error = err.localizedDescription }
@@ -242,7 +289,7 @@ struct ProfilePane: View {
     /// (verified bytes from the relay), then initials.
     @ViewBuilder
     private var avatarPreview: some View {
-        if let img = pickedAvatar ?? model.relay?.account?.avatarData.flatMap(NSImage.init(data:)) {
+        if let img = pickedAvatar ?? selectedRelay?.account?.avatarData.flatMap(NSImage.init(data:)) {
             Image(nsImage: img)
                 .resizable().scaledToFill()
                 .frame(width: 64, height: 64)
@@ -251,7 +298,7 @@ struct ProfilePane: View {
         } else {
             ZStack {
                 Circle().fill(theme.accent.opacity(0.18))
-                Text(String((name.isEmpty ? (model.relay?.account?.username ?? "?") : name).prefix(1)).uppercased())
+                Text(String((name.isEmpty ? (selectedRelay?.account?.username ?? "?") : name).prefix(1)).uppercased())
                     .font(.system(size: 26, weight: .semibold))
                     .foregroundColor(theme.accent)
             }
@@ -449,6 +496,10 @@ struct PreferencesPane: View {
     let model: AppModel
     let theme: Theme
     @AppStorage("sp-theme") private var themeChoice = ThemeChoice.auto.rawValue
+    /// Compression preference: off by default (opt-in), stored per
+    /// device like the web's sp-compress.
+    @AppStorage("sp-compress") private var compressOn = false
+    @AppStorage("sp-compress-fmt") private var compressFormat = "auto"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -462,6 +513,24 @@ struct PreferencesPane: View {
                 .frame(width: 320, alignment: .leading)
             }
             note("Catppuccin Mocha, Macchiato and Frappé for the dark hours, Latte for the light. System keeps the Mac's own look with Catppuccin accents.", theme)
+            Divider().background(theme.secondary.opacity(0.3))
+            Toggle("Compress files before sending", isOn: $compressOn)
+                .font(.callout)
+                .foregroundColor(theme.text)
+            if compressOn {
+                HStack(spacing: 8) {
+                    Text("Format").font(.caption).foregroundColor(theme.secondary)
+                    Picker("", selection: $compressFormat) {
+                        Text("Auto — smallest of the candidates").tag("auto")
+                        Text("gzip — fastest, widely compatible").tag("gzip")
+                        Text("deflate — zlib stream").tag("deflate")
+                        Text("deflate-raw — no wrapper, often smallest").tag("deflate-raw")
+                    }
+                    .labelsHidden()
+                    .frame(width: 320)
+                }
+            }
+            note("Photos are downscaled and re-encoded on this device, typically 3-10× smaller. Other documents are compressed in the chosen format when that gains anything — text and source shrink hard; media and already-compressed files pass through untouched. You can still choose per file when sending.", theme)
         }
     }
 }
@@ -560,18 +629,109 @@ struct BackupPane: View {
 struct RelayPane: View {
     let model: AppModel
     let theme: Theme
+    @State private var newHost = ""
+    @State private var busy = false
+    @State private var error = ""
+    @State private var forgetting: String?
+    @State private var confirmForget = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("Relay", theme)
-            if let relay = model.relay {
-                kv("Host", relay.host, theme)
-                kv("You are", model.addressOf(relay), theme)
-                kv("Relay identity", relay.info.server_id, theme)
-                kv("Descriptor fingerprint", relay.info.root_fingerprint, theme)
-                note("The relay holds your letters until you collect them and can't read a word of them. Its identity is pinned: if it ever presents a different key, Stillpost refuses the address.", theme)
+            sectionTitle("Relays", theme)
+            note("Each relay holds its own copy of your account and letters until you collect them, and can't read a word of them. A relay's identity is pinned: if it ever presents a different key, Stillpost refuses the address.", theme)
+            ForEach(model.vault.relays, id: \.id) { relay in
+                relayRow(relay)
+            }
+            Divider().background(theme.secondary.opacity(0.3))
+            Text("Add a relay").font(.headline).foregroundColor(theme.text)
+            HStack(spacing: 8) {
+                TextField("stillpost.dev", text: $newHost)
+                    .textFieldStyle(.plain)
+                    .foregroundColor(theme.text)
+                    .padding(.horizontal, 10).padding(.vertical, 7)
+                    .background(theme.field)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                Button(busy ? "Adding…" : "Add") {
+                    Task { await add() }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(theme.accent)
+                .disabled(busy || newHost.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            if !error.isEmpty { Text(error).font(.caption).foregroundColor(.red) }
+            dangerZone
+        }
+    }
+
+    @ViewBuilder
+    private func relayRow(_ relay: Relay) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(relay.host).font(.callout).fontWeight(.medium).foregroundColor(theme.text)
+                if model.vault.relays.first?.id == relay.id {
+                    Text("primary")
+                        .font(.caption2).fontWeight(.medium)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(theme.accent.opacity(0.15))
+                        .foregroundColor(theme.accent)
+                        .clipShape(Capsule())
+                }
+                Spacer()
+            }
+            kv("You are", model.addressOf(relay), theme)
+            kv("Relay identity", relay.info.server_id, theme)
+            kv("Descriptor fingerprint", relay.info.root_fingerprint, theme)
+        }
+        .padding(12)
+        .background(theme.field)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    /// Danger zone: forgetting a relay is device-side only - the account
+    /// on the relay stays until it is deleted from the danger zone of the
+    /// account itself. Two-step confirm, like every destructive action.
+    @ViewBuilder
+    private var dangerZone: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Danger zone").font(.headline).foregroundColor(.red)
+            if model.vault.relays.count <= 1 {
+                note("Your only relay can't be forgotten - add another one first.", theme)
+            } else if let target = forgetting, confirmForget {
+                Text("Forget \(target)? This device stops using it. The account and letters on the relay stay until you delete the account.")
+                    .font(.callout).foregroundColor(theme.text)
+                HStack {
+                    Button("Forget it") {
+                        model.forgetRelay(host: target)
+                        forgetting = nil; confirmForget = false
+                    }
+                    .buttonStyle(.borderedProminent).tint(.red)
+                    Button("Cancel") { forgetting = nil; confirmForget = false }
+                        .buttonStyle(.bordered)
+                }
+            } else {
+                Picker("Forget", selection: $forgetting) {
+                    Text("Choose a relay…").tag(String?.none)
+                    ForEach(model.vault.relays.dropFirst().map(\.host), id: \.self) { h in
+                        Text(h).tag(String?.some(h))
+                    }
+                }
+                .frame(width: 280)
+                Button("Forget this relay…") { confirmForget = false }
+                    .buttonStyle(.bordered).tint(.red)
+                    .disabled(forgetting == nil)
             }
         }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.red.opacity(0.06)))
+    }
+
+    private func add() async {
+        busy = true; error = ""
+        do {
+            try await model.addRelay(host: newHost)
+            newHost = ""
+        } catch let err { self.error = err.localizedDescription }
+        busy = false
     }
 
     private func kv(_ k: String, _ v: String, _ theme: Theme) -> some View {
@@ -664,5 +824,89 @@ struct DangerPane: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - Stickers & emoji
+
+struct StickersPane: View {
+    let model: AppModel
+    let theme: Theme
+    @State private var packName = ""
+    @State private var role = "sticker"
+    @State private var picked: [URL] = []
+    @State private var busy = false
+    @State private var error = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("Stickers & emoji", theme)
+            note("A pack is a named set of small images. Stickers ride ordinary encrypted letters; sharing a pack sends the whole set in one letter.", theme)
+            if model.vault.packs.isEmpty {
+                Text("No packs yet.").font(.callout).foregroundColor(theme.secondary)
+            } else {
+                ForEach(model.vault.packs, id: \.id) { pack in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(pack.name).font(.callout).foregroundColor(theme.text)
+                            Text("\(pack.items.count) \(pack.items.count == 1 ? "item" : "items") · \(pack.own ? "yours" : "imported")")
+                                .font(.caption).foregroundColor(theme.secondary)
+                        }
+                        Spacer()
+                        Button("Delete") { Packs.delete(model, packId: pack.id) }
+                            .buttonStyle(.bordered)
+                    }
+                    .padding(10)
+                    .background(theme.field)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+            }
+            Divider().background(theme.secondary.opacity(0.3))
+            Text("Create a pack").font(.headline).foregroundColor(theme.text)
+            HStack(spacing: 8) {
+                TextField("Pack name", text: $packName)
+                    .textFieldStyle(.plain)
+                    .foregroundColor(theme.text)
+                    .padding(.horizontal, 10).padding(.vertical, 7)
+                    .background(theme.field)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                Picker("", selection: $role) {
+                    Text("Stickers").tag("sticker")
+                    Text("Emoji").tag("emoji")
+                }
+                .frame(width: 120)
+                .labelsHidden()
+                Button(picked.isEmpty ? "Choose images" : "\(picked.count) image\(picked.count == 1 ? "" : "s")") {
+                    let panel = NSOpenPanel()
+                    panel.canChooseFiles = true
+                    panel.allowsMultipleSelection = true
+                    panel.allowedContentTypes = [.image]
+                    if panel.runModal() == .OK { picked = panel.urls }
+                }
+                .buttonStyle(.bordered)
+                Button(busy ? "Creating…" : "Create pack") {
+                    Task { await create() }
+                }
+                .buttonStyle(.borderedProminent).tint(theme.accent)
+                .disabled(busy || packName.trimmingCharacters(in: .whitespaces).isEmpty || picked.isEmpty)
+            }
+            if !error.isEmpty { Text(error).font(.caption).foregroundColor(.red) }
+            note("Stickers may be up to 512 KB each, emoji 64 KB. Images stay encrypted; the relay never sees one.", theme)
+        }
+    }
+
+    private func create() async {
+        busy = true; error = ""
+        var images: [(String, Data, String)] = []
+        for url in picked {
+            if let data = try? Data(contentsOf: url) {
+                images.append((url.lastPathComponent, data, Attachment.mimeType(for: url)))
+            }
+        }
+        do {
+            _ = try await Packs.create(model, name: packName, images: images, role: role)
+            packName = ""; picked = []
+        } catch let err { self.error = err.localizedDescription }
+        busy = false
     }
 }

@@ -141,19 +141,36 @@ final class AppModel {
         selectedConversation = address
     }
 
-    private func lookup(_ address: String) async throws -> [String: Any] {
+    func lookup(_ address: String) async throws -> [String: Any] {
+        try await lookupOn(relay, address)
+    }
+
+    func lookupOn(_ relay: Relay?, _ address: String) async throws -> [String: Any] {
         guard let relay = relay, let id = identity else { throw RelayError.unreachable("No account.") }
         return try await RelayTransport.control(id, relay.info, relay.url, Op.lookup, ["address": address])
     }
 
+    /// This account's OTHER devices that hold fresh prekeys, for mirror
+    /// and pack copies (§15.8).
+    func siblingDevices() async throws -> [(device_id: String, prekey_spki: String)] {
+        guard let relay = relay, let id = identity else { return [] }
+        let b = try await RelayTransport.control(id, relay.info, relay.url, Op.lookup, ["address": addressOf(relay)])
+        let me = id.device_id
+        return ((b["devices"] as? [[String: Any]]) ?? []).compactMap { d in
+            guard let pk = d["prekey_spki"] as? String, d["device_id"] as? String != me else { return nil }
+            return (d["device_id"] as? String ?? "", pk)
+        }
+    }
+
     /// Sends a text letter: look up, verify the account, seal to every
     /// ready device, submit. One letter, one ID across all seals.
-    func send(to address: String, _ text: String) async {
+    func send(to address: String, _ text: String, attachment: Attachment.Ref? = nil) async {
         guard let relay = relay, let id = identity, let contact = vault.contacts[address] else { return }
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty else { return }
+        guard !body.isEmpty || attachment != nil else { return }
         let msgId = "local-\(UUID().uuidString)"
-        let msg = Message(id: msgId, from: "me", text: body, at: Int(Date().timeIntervalSince1970), state: "sending")
+        var msg = Message(id: msgId, from: "me", text: body, at: Int(Date().timeIntervalSince1970), state: "sending")
+        msg.attachment = attachment
         vault.conversations[address]?.messages.append(msg)
         vault.conversations[address]?.updatedAt = msg.at
         vault.save()
@@ -172,6 +189,38 @@ final class AppModel {
             var envelopes: [String] = []
             for d in ready {
                 let sealed: [String: Any]
+                if let att = msg.attachment {
+                    // Upload the ciphertext first: the letter names where
+                    // the chunks sit (§14.5).
+                    let uploaded = try await Attachment.upload(id, relay, att: att) { f in
+                        Task { @MainActor in
+                            self.mark(address, id: msgId) { m in
+                                m.attachment?.progress = f
+                                m.attachment?.status = f >= 1 ? "sent" : "uploading"
+                            }
+                        }
+                    }
+                    mark(address, id: msgId) { m in
+                        m.attachment = uploaded
+                        m.attachment?.status = "sent"
+                    }
+                    msg.attachment = uploaded
+                    do { sealed = try Core.callObject("seal_attachment", [
+                        "identity": JSONValue.of(id),
+                        "to": [
+                            "account_id": b["account_id"] as? String ?? "",
+                            "device_id": d["device_id"] as? String ?? "",
+                            "prekey_spki": d["prekey_spki"] as? String ?? "",
+                            "server_id": relay.id,
+                        ],
+                        "manifest": uploaded.manifest,
+                        "locations": uploaded.locations.map { ["server_id": $0.server_id, "transfer_id": $0.transfer_id] },
+                        "caption": body,
+                        "now": Int(Date().timeIntervalSince1970),
+                        "ttl": MESSAGE_TTL,
+                        "message_id": realId,
+                    ]) } catch let e { lastSendError = "seal: \(e)"; throw e }
+                } else {
                 do { sealed = try Core.callObject("seal_text", [
                     "identity": JSONValue.of(id),
                     "to": [
@@ -186,6 +235,7 @@ final class AppModel {
                     "message_id": realId,
                 ])
                 } catch let e { lastSendError = "seal: \(e)"; throw e }
+                }
                 if let e = sealed["envelope"] as? String { envelopes.append(e) }
             }
             do { _ = try await RelayTransport.control(id, relay.info, relay.url, Op.send, ["envelopes": envelopes]) }
@@ -260,21 +310,43 @@ final class AppModel {
                     if let mid = msg["message_id"] as? String { acks.append(mid) }
                     continue
                 }
-                guard let text = msg["text"] as? String,
-                      let senderAccount = msg["sender_account_id"] as? String,
+                guard let senderAccount = msg["sender_account_id"] as? String,
                       let senderUsername = msg["sender_username"] as? String,
                       let senderRoot = msg["sender_root_spki"] as? String else { continue }
+                let text = msg["text"] as? String ?? ""
+                // A shared pack uses content type 11 (§30.3).
+                if msg["content_type"] as? Int == Packs.CT_PACK {
+                    if let hex = msg["body"] as? String, let decoded = Packs.decodeBody(hex) {
+                        _ = Packs.importPack(self, decoded: decoded)
+                    }
+                    if let mid = msg["message_id"] as? String { acks.append(mid) }
+                    continue
+                }
                 let address = "\(senderUsername)@\(relay.host)"
                 if vault.contacts[address] == nil {
                     vault.contacts[address] = Contact(id: address, accountId: senderAccount, rootSpki: senderRoot, username: senderUsername)
+                }
+                var remote: Attachment.Ref?
+                if let a = msg["attachment"] as? [String: Any] {
+                    var manifest = a
+                    let locs = (manifest.removeValue(forKey: "locations") as? [[String: Any]]) ?? []
+                    var ref = Attachment.Ref.from(manifest: manifest)
+                    ref.locations = locs.compactMap { l in
+                        guard let sid = l["server_id"] as? String, let tid = l["transfer_id"] as? String else { return nil }
+                        return Attachment.Location(server_id: sid, transfer_id: tid)
+                    }
+                    ref.status = "remote"
+                    remote = ref
                 }
                 // Profiles travel with letters (§31.7).
                 await ingestSenderProfile(item.sender_profile, root: senderRoot, address: address)
                 var conv = vault.conversations[address] ?? Conversation(id: address, relayId: relay.id, contactId: address)
                 let messageId = msg["message_id"] as? String ?? UUID().uuidString
                 if !conv.messages.contains(where: { $0.id == messageId }) {
-                    conv.messages.append(Message(id: messageId, from: senderAccount, text: text,
-                                                 at: msg["created_at"] as? Int ?? Int(Date().timeIntervalSince1970), state: "delivered"))
+                    var received = Message(id: messageId, from: senderAccount, text: text,
+                                           at: msg["created_at"] as? Int ?? Int(Date().timeIntervalSince1970), state: "delivered")
+                    received.attachment = remote
+                    conv.messages.append(received)
                     conv.updatedAt = conv.messages.last!.at
                 }
                 vault.conversations[address] = conv
