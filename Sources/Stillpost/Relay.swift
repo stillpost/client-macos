@@ -27,6 +27,14 @@ struct Relay: Codable {
     var account: Account?
 }
 
+/// A published avatar reference: the bytes live on the relay, keyed by
+/// their digest (§31.4).
+struct AvatarRef: Codable {
+    let media_type: String
+    let digest: String
+    let length: Int
+}
+
 struct Account: Codable {
     let username: String
     var prekeys: [Prekey]
@@ -40,6 +48,10 @@ struct Account: Codable {
     /// the profile is published to and held by that relay.
     var profile: [String: String]?
     var profileSequence: Int?
+    /// The published avatar's reference and its bytes, once downloaded
+    /// (the digest is verified before the bytes are shown).
+    var avatar: AvatarRef?
+    var avatarData: Data?
 }
 
 struct Prekey: Codable {

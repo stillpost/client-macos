@@ -132,6 +132,10 @@ struct ProfilePane: View {
     @State private var busy = false
     @State private var saved = false
     @State private var error = ""
+    /// A newly picked avatar (not yet published); nil leaves the
+    /// published one untouched.
+    @State private var pickedAvatar: NSImage?
+    @State private var removeAvatar = false
 
     /// The per-relay cached profile: whichever device published last
     /// wins, and the sweep keeps it current (§31).
@@ -141,6 +145,26 @@ struct ProfilePane: View {
         VStack(alignment: .leading, spacing: 12) {
             sectionTitle("Profile", theme)
             note("Published to this relay, signed by your account root. Your other devices adopt it from the relay; people can still rename you for themselves.", theme)
+            HStack(spacing: 14) {
+                avatarPreview
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Profile picture").font(.headline).foregroundColor(theme.text)
+                    HStack(spacing: 8) {
+                        Button("Choose photo…") { pickAvatar() }
+                            .buttonStyle(.bordered)
+                        if pickedAvatar != nil || removeAvatar {
+                            Button("Undo") { pickedAvatar = nil; removeAvatar = false }
+                                .buttonStyle(.bordered)
+                        } else if model.relay?.account?.avatar != nil {
+                            Button("Remove") { removeAvatar = true }
+                                .buttonStyle(.bordered)
+                        }
+                    }
+                    if pickedAvatar != nil { Text("Included with your next publish.").font(.caption).foregroundColor(theme.secondary) }
+                    else if removeAvatar { Text("Removed with your next publish.").font(.caption).foregroundColor(theme.secondary) }
+                    else { Text("Synced from your other devices via the relay.").font(.caption).foregroundColor(theme.secondary) }
+                }
+            }
             field("Name", $name, "How you'd like to appear")
             field("Pronouns", $pronouns, "they/them")
             field("Location", $location, "City, or anything you like")
@@ -184,7 +208,8 @@ struct ProfilePane: View {
                             try await model.publishProfile([
                                 "name": name, "pronouns": pronouns, "location": location,
                                 "description": description, "url": url,
-                            ])
+                            ], avatar: pickedAvatar.map { Self.png($0) }, keepAvatar: pickedAvatar == nil && !removeAvatar)
+                            pickedAvatar = nil; removeAvatar = false
                             saved = true
                         } catch let err { self.error = err.localizedDescription }
                         busy = false
@@ -211,6 +236,64 @@ struct ProfilePane: View {
         guard name.isEmpty && pronouns.isEmpty && location.isEmpty && url.isEmpty && description.isEmpty else { return }
         name = p["name"] ?? ""; pronouns = p["pronouns"] ?? ""
         location = p["location"] ?? ""; description = p["description"] ?? ""; url = p["url"] ?? ""
+    }
+
+    /// The avatar preview: a picked image wins, then the published one
+    /// (verified bytes from the relay), then initials.
+    @ViewBuilder
+    private var avatarPreview: some View {
+        if let img = pickedAvatar ?? model.relay?.account?.avatarData.flatMap(NSImage.init(data:)) {
+            Image(nsImage: img)
+                .resizable().scaledToFill()
+                .frame(width: 64, height: 64)
+                .clipShape(Circle())
+                .overlay(Circle().strokeBorder(theme.secondary.opacity(0.3), lineWidth: 1))
+        } else {
+            ZStack {
+                Circle().fill(theme.accent.opacity(0.18))
+                Text(String((name.isEmpty ? (model.relay?.account?.username ?? "?") : name).prefix(1)).uppercased())
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundColor(theme.accent)
+            }
+            .frame(width: 64, height: 64)
+            .overlay(Circle().strokeBorder(theme.secondary.opacity(0.3), lineWidth: 1))
+        }
+    }
+
+    private func pickAvatar() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.image]
+        panel.message = "Choose a profile picture"
+        guard panel.runModal() == .OK, let url = panel.url,
+              let img = NSImage(contentsOf: url) else { return }
+        pickedAvatar = img
+        removeAvatar = false
+    }
+
+    /// Squares and scales the picked image to 256×256 PNG - the relay
+    /// caps avatar bytes, and square is what every client crops to.
+    static func png(_ image: NSImage) -> Data {
+        let size = NSSize(width: 256, height: 256)
+        let rect = NSRect(origin: .zero, size: size)
+        let square = image.size.width > image.size.height
+            ? NSSize(width: image.size.height, height: image.size.height)
+            : NSSize(width: image.size.width, height: image.size.width)
+        let origin = NSPoint(x: (image.size.width - square.width) / 2, y: (image.size.height - square.height) / 2)
+        let cropped = NSImage(size: square)
+        cropped.lockFocus()
+        image.draw(in: NSRect(origin: .zero, size: square), from: NSRect(origin: origin, size: square), operation: .copy, fraction: 1.0)
+        cropped.unlockFocus()
+        let scaled = NSImage(size: size)
+        scaled.lockFocus()
+        cropped.draw(in: rect, from: NSRect(origin: .zero, size: square), operation: .copy, fraction: 1.0)
+        scaled.unlockFocus()
+        guard let tiff = scaled.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else { return Data() }
+        return png
     }
 
     private func field(_ label: String, _ binding: Binding<String>, _ placeholder: String) -> some View {

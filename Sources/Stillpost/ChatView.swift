@@ -93,7 +93,8 @@ struct ChatView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            AvatarBadge(name: model.vault.contacts[conv.contactId]?.displayName ?? model.vault.contacts[conv.contactId]?.username ?? conv.contactId, theme: theme)
+            AvatarBadge(name: model.vault.contacts[conv.contactId]?.displayName ?? model.vault.contacts[conv.contactId]?.username ?? conv.contactId, theme: theme,
+                        imageData: model.vault.contacts[conv.contactId]?.avatarData)
             VStack(alignment: .leading, spacing: 0) {
                 Text(model.vault.contacts[conv.contactId]?.displayName ?? model.vault.contacts[conv.contactId]?.username ?? conv.contactId)
                     .font(.system(size: 14, weight: .medium))
