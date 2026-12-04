@@ -241,6 +241,15 @@ enum Attachment {
         ])
         manifest["kind"] = kind
         if let comp { manifest["comp"] = comp }
+        // A small verified preview rides the manifest for images, like
+        // the web's describe() — so a bubble can show the picture before
+        // any bytes are fetched.
+        if kind == "image", let img = NSImage(data: data), let thumb = thumbData(for: img) {
+            manifest["thumb"] = AppModel.hex(thumb)
+            manifest["thumb_type"] = "image/jpeg"
+            manifest["width"] = Int(img.size.width)
+            manifest["height"] = Int(img.size.height)
+        }
         let count = manifest["chunk_count"] as? Int ?? 0
         for i in 0..<count {
             let start = i * CHUNK

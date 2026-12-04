@@ -314,11 +314,20 @@ final class AppModel {
                       let senderUsername = msg["sender_username"] as? String,
                       let senderRoot = msg["sender_root_spki"] as? String else { continue }
                 let text = msg["text"] as? String ?? ""
+                let contentType = msg["content_type"] as? Int ?? 1
                 // A shared pack rides content type 11 (§30.3).
-                if msg["content_type"] as? Int == Packs.CT_PACK {
+                if contentType == Packs.CT_PACK {
                     if let hex = msg["body"] as? String, let decoded = Packs.decodeBody(hex) {
                         _ = Packs.importPack(self, decoded: decoded)
                     }
+                    if let mid = msg["message_id"] as? String { acks.append(mid) }
+                    continue
+                }
+                // Control letters (typing 6, read 7, edit 8, retract 9,
+                // reaction 10, group 64/65) are protocol traffic, never
+                // rendered: ack them and move on. Rendering them is what
+                // produced columns of empty bubbles.
+                if ![1, 2].contains(contentType) {
                     if let mid = msg["message_id"] as? String { acks.append(mid) }
                     continue
                 }
@@ -327,7 +336,7 @@ final class AppModel {
                     vault.contacts[address] = Contact(id: address, accountId: senderAccount, rootSpki: senderRoot, username: senderUsername)
                 }
                 var remote: Attachment.Ref?
-                if let a = msg["attachment"] as? [String: Any] {
+                if contentType == 2, let a = msg["attachment"] as? [String: Any] {
                     var manifest = a
                     let locs = (manifest.removeValue(forKey: "locations") as? [[String: Any]]) ?? []
                     var ref = Attachment.Ref.from(manifest: manifest)
