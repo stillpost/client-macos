@@ -181,7 +181,13 @@ final class AppModel {
                 throw RelayError.status("UNTRUSTED_CONTACT", "This address now belongs to a different account. Nothing was sent.")
             }
             let devices = b["devices"] as? [[String: Any]] ?? []
-            var ready = devices.filter { $0["prekey_spki"] != nil }
+            var ready = devices.filter { d in
+                guard let pk = d["prekey_spki"] as? String, !pk.isEmpty else { return false }
+                // A prekey the core cannot parse cannot receive anything;
+                // sealing to it would fail the whole letter (the
+                // "der: truncated header" devices left by re-join churn).
+                return (try? Core.callObject("fingerprint", ["spki": pk])) != nil
+            }
             if ready.isEmpty, b["account_id"] as? String == id.account_id {
                 // Sending to ourselves with an empty pool is fixable here:
                 // top up and look again once.
@@ -287,7 +293,8 @@ final class AppModel {
             raw.append(idBytes)
             var envelopes: [String] = []
             for d in (b["devices"] as? [[String: Any]]) ?? [] {
-                guard let pk = d["prekey_spki"] as? String else { continue }
+                guard let pk = d["prekey_spki"] as? String, !pk.isEmpty,
+                      (try? Core.callObject("fingerprint", ["spki": pk])) != nil else { continue }
                 let sealed = try Core.callObject("seal_extension", [
                     "identity": JSONValue.of(id),
                     "to": ["account_id": b["account_id"] as? String ?? "", "device_id": d["device_id"] as? String ?? "", "prekey_spki": pk, "server_id": relay.id],
@@ -369,6 +376,7 @@ final class AppModel {
         if let left = body["prekeys_left"] as? Int {
             await replenish(relayLeft: left)
         }
+        await healOwnPrekeys()
         return items.count
     }
 
@@ -475,6 +483,23 @@ final class AppModel {
         }
         // Keep the pool healthy after consumption (§13).
         await replenish()
+    }
+
+    /// Re-uploads this device's prekeys when its own directory entry
+    /// cannot receive: a prekey missing or unparseable on the relay (the
+    /// "der: truncated header" residue of re-join churn) means every
+    /// sender skips this device. Once per session; the upload is
+    /// idempotent and the relay accepts fresh records.
+    private var healedPrekeys = false
+    func healOwnPrekeys() async {
+        guard !healedPrekeys, let relay = relay, let id = identity, relay.account != nil else { return }
+        healedPrekeys = true
+        guard let b = try? await RelayTransport.control(id, relay.info, relay.url, Op.lookup, ["address": addressOf(relay)]) else { return }
+        guard let me = (b["devices"] as? [[String: Any]])?.first(where: { $0["device_id"] as? String == id.device_id }) else { return }
+        let pk = me["prekey_spki"] as? String
+        if pk == nil || pk!.isEmpty || (try? Core.callObject("fingerprint", ["spki": pk!])) == nil {
+            await replenish(force: true)
+        }
     }
 
     /// Tops the one-time prekey pool back up when it runs low. The
