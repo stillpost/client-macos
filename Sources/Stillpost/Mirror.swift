@@ -166,6 +166,12 @@ extension AppModel {
             for item in p.items ?? [] { applyMirrorItem(item) }
         case "sync-req":
             await serveSyncReq(since: p.since ?? 0)
+        case "read":
+            // A sibling's read state, syncing unread across devices
+            // (§15.8). This device tracks no unread counter yet, so
+            // there is nothing to apply - and it must never become a
+            // message row.
+            break
         default:
             break
         }

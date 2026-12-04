@@ -75,7 +75,15 @@ struct Vault: Codable {
         var v = Vault()
         guard let dir = v.dir,
               let data = try? Data(contentsOf: dir.appendingPathComponent("vault.json"), options: .mappedIfSafe),
-              let loaded = try? JSONDecoder().decode(Vault.self, from: data) else { return v }
+              var loaded = try? JSONDecoder().decode(Vault.self, from: data) else { return v }
+        // Control letters once landed as empty received bubbles (a
+        // rendering bug since fixed); drop the stored residue: a real
+        // letter always has text or an attachment.
+        for (id, var conv) in loaded.conversations {
+            let before = conv.messages.count
+            conv.messages.removeAll { $0.from != "me" && $0.text.isEmpty && $0.attachment == nil }
+            if conv.messages.count != before { loaded.conversations[id] = conv }
+        }
         return loaded
     }
 
