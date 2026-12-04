@@ -34,6 +34,11 @@ final class AppModel {
     var railTab = 0
     /// Which settings category is open, so menu items can land on it.
     var settingsCategory = "profile"
+    /// Last mirror outcome, for smoke tests and debugging.
+    var lastMirrorNote: String?
+    /// Relays this session already asked for a mirror backfill (§15.8),
+    /// in memory like the web client's backfillDone set.
+    var backfillDone: Set<String> = []
     /// A stillpost://pair link that arrived while onboarding is showing.
     struct PairIntent: Equatable {
         let host: String
@@ -183,6 +188,9 @@ final class AppModel {
             do { _ = try await RelayTransport.control(id, relay.info, relay.url, Op.send, ["envelopes": envelopes]) }
             catch let e { lastSendError = "submit: \(e)"; throw e }
             mark(address, id: msgId) { $0.state = "sent"; $0.id = realId }
+            if let conv = vault.conversations[address], let sent = conv.messages.first(where: { $0.id == realId }) {
+                mirrorMessage(conv: conv, message: sent)
+            }
         } catch {
             lastSendError = error.localizedDescription
             mark(address, id: msgId) { $0.state = "failed" }
@@ -210,6 +218,7 @@ final class AppModel {
 
     /// Pulls the backlog once; the live stream keeps it current.
     func fetchOnce() async throws -> Int {
+        defer { requestBackfillIfNeeded() }
         guard let relay = relay, let id = identity, relay.account != nil else { return 0 }
         let body = try await RelayTransport.control(id, relay.info, relay.url, Op.fetch, [:])
         let itemsData = try JSONSerialization.data(withJSONObject: body["items"] ?? [])
@@ -241,6 +250,13 @@ final class AppModel {
                 if let ski = msg["prekey_ski"] as? String {
                     vault.relays[relayIndex].account?.prekeys.removeAll { $0.ski == ski }
                 }
+                // Device mirror (§15.8): state from a sibling device,
+                // not a letter. Apply and ack.
+                if msg["content_type"] as? Int == Self.ctDeviceMirror {
+                    if let body = msg["body"] as? String { await applyMirror(bodyHex: body) }
+                    if let mid = msg["message_id"] as? String { acks.append(mid) }
+                    continue
+                }
                 guard let text = msg["text"] as? String,
                       let senderAccount = msg["sender_account_id"] as? String,
                       let senderUsername = msg["sender_username"] as? String,
@@ -257,6 +273,7 @@ final class AppModel {
                     conv.updatedAt = conv.messages.last!.at
                 }
                 vault.conversations[address] = conv
+                if let stored = conv.messages.last { mirrorMessage(conv: conv, message: stored) }
                 if let mid = msg["message_id"] as? String { acks.append(mid) }
             } catch {
                 // An unopenable letter stays queued; it is not acked and

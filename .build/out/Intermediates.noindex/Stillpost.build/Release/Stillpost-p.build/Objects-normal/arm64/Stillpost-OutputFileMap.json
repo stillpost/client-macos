@@ -23,6 +23,11 @@
     "llvm-bc" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Release/Stillpost-p.build/Objects-normal/arm64/LiveStream.bc",
     "object" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Release/Stillpost-p.build/Objects-normal/arm64/LiveStream.o"
   },
+  "/Volumes/Shiro/Penthouse/stillpost/client-macos/Sources/Stillpost/Mirror.swift" : {
+    "index-unit-output-path" : "/Stillpost.build/Release/Stillpost-p.build/Objects-normal/arm64/Mirror.o",
+    "llvm-bc" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Release/Stillpost-p.build/Objects-normal/arm64/Mirror.bc",
+    "object" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Release/Stillpost-p.build/Objects-normal/arm64/Mirror.o"
+  },
   "/Volumes/Shiro/Penthouse/stillpost/client-macos/Sources/Stillpost/Model.swift" : {
     "index-unit-output-path" : "/Stillpost.build/Release/Stillpost-p.build/Objects-normal/arm64/Model.o",
     "llvm-bc" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Release/Stillpost-p.build/Objects-normal/arm64/Model.bc",

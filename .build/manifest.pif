@@ -5,11 +5,11 @@
       "name" : "Stillpost",
       "path" : "/Volumes/Shiro/Penthouse/stillpost/client-macos",
       "projects" : [
-        "d4c984b90d559cfa389471c60256158701d534674112e863378b5ffeb79cf33c",
+        "8e3ab0b1b1b9e70418c405247af9b75d91c8b4ca6b4b338c93d570c43f14f5fb",
         "c3fb637287c32683f093d3e11f2ec81ee778c4030361b37e3327a1ae1f1f6718"
       ]
     },
-    "signature" : "0d761cf6e14399c9006bd1351c1d793fc2418e3e789cb2c2b78d8d33ec90df84",
+    "signature" : "823a4155ba14edf28908502ab0b3edd6f86bf71ecb4f884c5eb5c80914b2f60a",
     "type" : "workspace"
   },
   {
@@ -225,6 +225,14 @@
               {
                 "fileType" : "sourcecode.swift",
                 "guid" : "PACKAGE:client-macos::MAINGROUP::REF_2::REF_3",
+                "name" : "Mirror.swift",
+                "path" : "Mirror.swift",
+                "sourceTree" : "<group>",
+                "type" : "file"
+              },
+              {
+                "fileType" : "sourcecode.swift",
+                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_2::REF_4",
                 "name" : "Model.swift",
                 "path" : "Model.swift",
                 "sourceTree" : "<group>",
@@ -232,7 +240,7 @@
               },
               {
                 "fileType" : "sourcecode.swift",
-                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_2::REF_4",
+                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_2::REF_5",
                 "name" : "Onboarding.swift",
                 "path" : "Onboarding.swift",
                 "sourceTree" : "<group>",
@@ -240,7 +248,7 @@
               },
               {
                 "fileType" : "sourcecode.swift",
-                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_2::REF_5",
+                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_2::REF_6",
                 "name" : "QRScan.swift",
                 "path" : "QRScan.swift",
                 "sourceTree" : "<group>",
@@ -248,7 +256,7 @@
               },
               {
                 "fileType" : "sourcecode.swift",
-                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_2::REF_6",
+                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_2::REF_7",
                 "name" : "Relay.swift",
                 "path" : "Relay.swift",
                 "sourceTree" : "<group>",
@@ -256,7 +264,7 @@
               },
               {
                 "fileType" : "sourcecode.swift",
-                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_2::REF_7",
+                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_2::REF_8",
                 "name" : "SettingsOps.swift",
                 "path" : "SettingsOps.swift",
                 "sourceTree" : "<group>",
@@ -264,7 +272,7 @@
               },
               {
                 "fileType" : "sourcecode.swift",
-                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_2::REF_8",
+                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_2::REF_9",
                 "name" : "SettingsPanes.swift",
                 "path" : "SettingsPanes.swift",
                 "sourceTree" : "<group>",
@@ -272,7 +280,7 @@
               },
               {
                 "fileType" : "sourcecode.swift",
-                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_2::REF_9",
+                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_2::REF_10",
                 "name" : "Shell.swift",
                 "path" : "Shell.swift",
                 "sourceTree" : "<group>",
@@ -280,7 +288,7 @@
               },
               {
                 "fileType" : "sourcecode.swift",
-                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_2::REF_10",
+                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_2::REF_11",
                 "name" : "Smoke.swift",
                 "path" : "Smoke.swift",
                 "sourceTree" : "<group>",
@@ -288,7 +296,7 @@
               },
               {
                 "fileType" : "sourcecode.swift",
-                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_2::REF_11",
+                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_2::REF_12",
                 "name" : "StillpostApp.swift",
                 "path" : "StillpostApp.swift",
                 "sourceTree" : "<group>",
@@ -296,7 +304,7 @@
               },
               {
                 "fileType" : "sourcecode.swift",
-                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_2::REF_12",
+                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_2::REF_13",
                 "name" : "main.swift",
                 "path" : "main.swift",
                 "sourceTree" : "<group>",
@@ -338,6 +346,14 @@
               {
                 "fileType" : "sourcecode.swift",
                 "guid" : "PACKAGE:client-macos::MAINGROUP::REF_3::REF_3",
+                "name" : "Mirror.swift",
+                "path" : "Mirror.swift",
+                "sourceTree" : "<group>",
+                "type" : "file"
+              },
+              {
+                "fileType" : "sourcecode.swift",
+                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_3::REF_4",
                 "name" : "Model.swift",
                 "path" : "Model.swift",
                 "sourceTree" : "<group>",
@@ -345,7 +361,7 @@
               },
               {
                 "fileType" : "sourcecode.swift",
-                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_3::REF_4",
+                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_3::REF_5",
                 "name" : "Onboarding.swift",
                 "path" : "Onboarding.swift",
                 "sourceTree" : "<group>",
@@ -353,7 +369,7 @@
               },
               {
                 "fileType" : "sourcecode.swift",
-                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_3::REF_5",
+                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_3::REF_6",
                 "name" : "QRScan.swift",
                 "path" : "QRScan.swift",
                 "sourceTree" : "<group>",
@@ -361,7 +377,7 @@
               },
               {
                 "fileType" : "sourcecode.swift",
-                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_3::REF_6",
+                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_3::REF_7",
                 "name" : "Relay.swift",
                 "path" : "Relay.swift",
                 "sourceTree" : "<group>",
@@ -369,7 +385,7 @@
               },
               {
                 "fileType" : "sourcecode.swift",
-                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_3::REF_7",
+                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_3::REF_8",
                 "name" : "SettingsOps.swift",
                 "path" : "SettingsOps.swift",
                 "sourceTree" : "<group>",
@@ -377,7 +393,7 @@
               },
               {
                 "fileType" : "sourcecode.swift",
-                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_3::REF_8",
+                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_3::REF_9",
                 "name" : "SettingsPanes.swift",
                 "path" : "SettingsPanes.swift",
                 "sourceTree" : "<group>",
@@ -385,7 +401,7 @@
               },
               {
                 "fileType" : "sourcecode.swift",
-                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_3::REF_9",
+                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_3::REF_10",
                 "name" : "Shell.swift",
                 "path" : "Shell.swift",
                 "sourceTree" : "<group>",
@@ -393,7 +409,7 @@
               },
               {
                 "fileType" : "sourcecode.swift",
-                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_3::REF_10",
+                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_3::REF_11",
                 "name" : "Smoke.swift",
                 "path" : "Smoke.swift",
                 "sourceTree" : "<group>",
@@ -401,7 +417,7 @@
               },
               {
                 "fileType" : "sourcecode.swift",
-                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_3::REF_11",
+                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_3::REF_12",
                 "name" : "StillpostApp.swift",
                 "path" : "StillpostApp.swift",
                 "sourceTree" : "<group>",
@@ -409,7 +425,7 @@
               },
               {
                 "fileType" : "sourcecode.swift",
-                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_3::REF_12",
+                "guid" : "PACKAGE:client-macos::MAINGROUP::REF_3::REF_13",
                 "name" : "main.swift",
                 "path" : "main.swift",
                 "sourceTree" : "<group>",
@@ -469,14 +485,14 @@
       "projectIsPackage" : "true",
       "projectName" : "Stillpost",
       "targets" : [
-        "afc71e5e606e22d634ec06fc7f52f79d8dfdbbec17610626617831592370d210",
-        "9eea016c4b3b2f72828437e446e4e6752569bdad26a6b7fa30117d02c7adcafd",
+        "75178971a608d3e447323c9af873b0fca03963f94022b160708b4983c58c2bcf",
+        "795584823df652a4be359dccc5dd222271fce3ad74752174aeeb9de3cf5bef2d",
         "617d966e537d8aa7596fbc0f8be5a0e669816c174f663a4aec0f4dbe5bdc0be5",
         "5be484f9fa4ccdeeab5e661d068859e854a488cb3678e2faf8deee0a1fbd937b",
         "348ce8f68b9473231e07bceea12c1e5b3271f7b5a41d45e81d5d3665c27434e1"
       ]
     },
-    "signature" : "d4c984b90d559cfa389471c60256158701d534674112e863378b5ffeb79cf33c",
+    "signature" : "8e3ab0b1b1b9e70418c405247af9b75d91c8b4ca6b4b338c93d570c43f14f5fb",
     "type" : "project"
   },
   {
@@ -709,6 +725,15 @@
 
               ],
               "removeHeadersOnCopy" : "false"
+            },
+            {
+              "codeSignOnCopy" : "false",
+              "fileReference" : "PACKAGE:client-macos::MAINGROUP::REF_2::REF_13",
+              "guid" : "PACKAGE-PRODUCT:client-macos_Stillpost.Stillpost::BUILDPHASE_0::13",
+              "platformFilters" : [
+
+              ],
+              "removeHeadersOnCopy" : "false"
             }
           ],
           "guid" : "PACKAGE-PRODUCT:client-macos_Stillpost.Stillpost::BUILDPHASE_0",
@@ -752,7 +777,7 @@
       "productTypeIdentifier" : "com.apple.product-type.tool",
       "type" : "standard"
     },
-    "signature" : "afc71e5e606e22d634ec06fc7f52f79d8dfdbbec17610626617831592370d210",
+    "signature" : "75178971a608d3e447323c9af873b0fca03963f94022b160708b4983c58c2bcf",
     "type" : "target"
   },
   {
@@ -1028,6 +1053,15 @@
 
               ],
               "removeHeadersOnCopy" : "false"
+            },
+            {
+              "codeSignOnCopy" : "false",
+              "fileReference" : "PACKAGE:client-macos::MAINGROUP::REF_3::REF_13",
+              "guid" : "PACKAGE-TARGET:Stillpost--76D2B08237775629-testable::BUILDPHASE_0::13",
+              "platformFilters" : [
+
+              ],
+              "removeHeadersOnCopy" : "false"
             }
           ],
           "guid" : "PACKAGE-TARGET:Stillpost--76D2B08237775629-testable::BUILDPHASE_0",
@@ -1058,7 +1092,7 @@
       "productTypeIdentifier" : "org.swift.product-type.common.object",
       "type" : "standard"
     },
-    "signature" : "9eea016c4b3b2f72828437e446e4e6752569bdad26a6b7fa30117d02c7adcafd",
+    "signature" : "795584823df652a4be359dccc5dd222271fce3ad74752174aeeb9de3cf5bef2d",
     "type" : "target"
   },
   {

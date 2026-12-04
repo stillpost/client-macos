@@ -36,6 +36,16 @@
     "swift-dependencies" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/Stillpost-p.build/Objects-normal/arm64/LiveStream.swiftdeps",
     "swiftmodule" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/Stillpost-p.build/Objects-normal/arm64/LiveStream~partial.swiftmodule"
   },
+  "/Volumes/Shiro/Penthouse/stillpost/client-macos/Sources/Stillpost/Mirror.swift" : {
+    "const-values" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/Stillpost-p.build/Objects-normal/arm64/Mirror.swiftconstvalues",
+    "dependencies" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/Stillpost-p.build/Objects-normal/arm64/Mirror.d",
+    "diagnostics" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/Stillpost-p.build/Objects-normal/arm64/Mirror.dia",
+    "index-unit-output-path" : "/Stillpost.build/Debug/Stillpost-p.build/Objects-normal/arm64/Mirror.o",
+    "llvm-bc" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/Stillpost-p.build/Objects-normal/arm64/Mirror.bc",
+    "object" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/Stillpost-p.build/Objects-normal/arm64/Mirror.o",
+    "swift-dependencies" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/Stillpost-p.build/Objects-normal/arm64/Mirror.swiftdeps",
+    "swiftmodule" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/Stillpost-p.build/Objects-normal/arm64/Mirror~partial.swiftmodule"
+  },
   "/Volumes/Shiro/Penthouse/stillpost/client-macos/Sources/Stillpost/Model.swift" : {
     "const-values" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/Stillpost-p.build/Objects-normal/arm64/Model.swiftconstvalues",
     "dependencies" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/Stillpost-p.build/Objects-normal/arm64/Model.d",
@@ -55,6 +65,16 @@
     "object" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/Stillpost-p.build/Objects-normal/arm64/Onboarding.o",
     "swift-dependencies" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/Stillpost-p.build/Objects-normal/arm64/Onboarding.swiftdeps",
     "swiftmodule" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/Stillpost-p.build/Objects-normal/arm64/Onboarding~partial.swiftmodule"
+  },
+  "/Volumes/Shiro/Penthouse/stillpost/client-macos/Sources/Stillpost/QRScan.swift" : {
+    "const-values" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/Stillpost-p.build/Objects-normal/arm64/QRScan.swiftconstvalues",
+    "dependencies" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/Stillpost-p.build/Objects-normal/arm64/QRScan.d",
+    "diagnostics" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/Stillpost-p.build/Objects-normal/arm64/QRScan.dia",
+    "index-unit-output-path" : "/Stillpost.build/Debug/Stillpost-p.build/Objects-normal/arm64/QRScan.o",
+    "llvm-bc" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/Stillpost-p.build/Objects-normal/arm64/QRScan.bc",
+    "object" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/Stillpost-p.build/Objects-normal/arm64/QRScan.o",
+    "swift-dependencies" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/Stillpost-p.build/Objects-normal/arm64/QRScan.swiftdeps",
+    "swiftmodule" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/Stillpost-p.build/Objects-normal/arm64/QRScan~partial.swiftmodule"
   },
   "/Volumes/Shiro/Penthouse/stillpost/client-macos/Sources/Stillpost/Relay.swift" : {
     "const-values" : "/Volumes/Shiro/Penthouse/stillpost/client-macos/.build/out/Intermediates.noindex/Stillpost.build/Debug/Stillpost-p.build/Objects-normal/arm64/Relay.swiftconstvalues",
