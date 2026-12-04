@@ -22,6 +22,9 @@ struct Contact: Codable {
     /** The contact's published avatar: reference plus verified bytes. */
     var avatar: AvatarRef?
     var avatarData: Data?
+    /** Unix time the user compared safety codes in person and marked
+     * this contact verified (§ safety codes). */
+    var verifiedAt: Int?
 }
 
 struct Message: Codable, Identifiable {
@@ -30,6 +33,9 @@ struct Message: Codable, Identifiable {
     let text: String
     let at: Int
     var state: String // sending | sent | failed
+    /// An attached file (§14): manifest + locations, prepared locally,
+    /// uploaded as opaque ciphertext.
+    var attachment: Attachment.Ref?
 }
 
 struct Conversation: Codable, Identifiable {
@@ -38,6 +44,10 @@ struct Conversation: Codable, Identifiable {
     let contactId: String
     var messages: [Message] = []
     var updatedAt: Int = 0
+    /// Unix time pinned to the top of the chat list (§ like the web).
+    var pinned: Int?
+    /// Unix time archived; archived conversations leave the main list.
+    var archivedAt: Int?
 }
 
 struct Vault: Codable {
@@ -45,6 +55,8 @@ struct Vault: Codable {
     var relays: [Relay] = []
     var contacts: [String: Contact] = [:] // by address
     var conversations: [String: Conversation] = [:] // by address
+    /// Sticker and emoji packs (§30.3).
+    var packs: [Packs.Pack] = []
     /// Where this vault persists. Tests and smoke runs point this at a
     /// temp directory so they can never touch a real user's vault.
     var dir: URL? = Vault.defaultDir()

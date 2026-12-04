@@ -35,6 +35,12 @@ struct Theme {
     let accent: Color
     let field: Color
 
+    /// Which ink palette the postmarks should use: light inks on a dark
+    /// surface, dark inks on a light one.
+    var isDark: Bool {
+        NSColor(text).usingColorSpace(.sRGB).map { $0.brightnessComponent < 0.5 } ?? true
+    }
+
     static func resolve(_ choice: ThemeChoice, _ scheme: ColorScheme) -> Theme {
         switch choice {
         case .auto: return auto
@@ -187,10 +193,32 @@ struct ChatListPane: View {
     @FocusState private var startFocused: Bool
     @State private var error = ""
 
-    private var sorted: [Conversation] {
+    private var matching: [Conversation] {
         model.vault.conversations.values
             .filter { query.isEmpty || (model.vault.contacts[$0.contactId]?.displayName ?? model.vault.contacts[$0.contactId]?.username)?.localizedCaseInsensitiveContains(query) == true || $0.id.localizedCaseInsensitiveContains(query) }
-            .sorted { $0.updatedAt > $1.updatedAt }
+            .sorted { a, b in
+                if (a.pinned ?? 0) != (b.pinned ?? 0) { return (a.pinned ?? 0) > (b.pinned ?? 0) }
+                return a.updatedAt > b.updatedAt
+            }
+    }
+
+    /// The main list: pinned first, archived parked below.
+    private var sorted: [Conversation] { matching.filter { $0.archivedAt == nil } }
+    private var archived: [Conversation] { matching.filter { $0.archivedAt != nil } }
+
+    /// Letters matching the search, newest first, like the web's letter
+    /// search: click opens the conversation.
+    private var letterHits: [(Conversation, Message)] {
+        guard !query.isEmpty else { return [] }
+        var out: [(Conversation, Message)] = []
+        for conv in model.vault.conversations.values {
+            for m in conv.messages.reversed() where m.text.localizedCaseInsensitiveContains(query) {
+                out.append((conv, m))
+                if out.count >= 30 { break }
+            }
+            if out.count >= 30 { break }
+        }
+        return out
     }
 
     var body: some View {
@@ -216,11 +244,43 @@ struct ChatListPane: View {
             .padding(.bottom, 6)
 
             List(selection: $selected) {
+                if !query.isEmpty {
+                    Section("Letters") {
+                        ForEach(letterHits, id: \.0.id) { conv, m in
+                            Button {
+                                selected = conv.id
+                                query = ""
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(model.vault.contacts[conv.contactId]?.displayName ?? conv.contactId)
+                                        .font(.callout).foregroundColor(theme.text)
+                                    Text(m.text).font(.caption).foregroundColor(theme.secondary).lineLimit(1)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        if letterHits.isEmpty {
+                            Text("No letters match.").font(.caption).foregroundColor(theme.secondary)
+                        }
+                    }
+                }
                 ForEach(sorted) { conv in
                     ChatRow(model: model, conv: conv, theme: theme, selected: selected == conv.id)
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(selected == conv.id ? theme.secondary.opacity(0.12) : .clear)
                         .tag(conv.id)
+                        .contextMenu { conversationMenu(conv) }
+                }
+                if !archived.isEmpty {
+                    Section("Archived") {
+                        ForEach(archived) { conv in
+                            ChatRow(model: model, conv: conv, theme: theme, selected: selected == conv.id)
+                                .listRowInsets(EdgeInsets())
+                                .listRowBackground(selected == conv.id ? theme.secondary.opacity(0.12) : .clear)
+                                .tag(conv.id)
+                                .contextMenu { conversationMenu(conv) }
+                        }
+                    }
                 }
             }
             .listStyle(.plain)
@@ -262,6 +322,27 @@ struct ChatListPane: View {
         .background(theme.list)
     }
 
+    @ViewBuilder
+    private func conversationMenu(_ conv: Conversation) -> some View {
+        Button("Open") { selected = conv.id }
+        Button(conv.pinned == nil ? "Pin to top" : "Unpin") {
+            model.pinConversation(conv.id)
+        }
+        Button(conv.archivedAt == nil ? "Archive" : "Unarchive") {
+            model.archiveConversation(conv.id)
+            if conv.archivedAt == nil && selected == conv.id { selected = nil }
+        }
+        Divider()
+        Button("Copy address") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(conv.id, forType: .string)
+        }
+        Divider()
+        Button("Delete conversation", role: .destructive) {
+            model.deleteConversation(conv.id)
+        }
+    }
+
     private func start() {
         let a = newAddress.trimmingCharacters(in: .whitespaces).lowercased()
         guard a.contains("@") else { return }
@@ -282,7 +363,8 @@ struct ChatRow: View {
     var body: some View {
         HStack(spacing: 12) {
             AvatarBadge(name: model.vault.contacts[conv.contactId]?.displayName ?? model.vault.contacts[conv.contactId]?.username ?? conv.contactId, theme: theme,
-                        imageData: model.vault.contacts[conv.contactId]?.avatarData)
+                        imageData: model.vault.contacts[conv.contactId]?.avatarData,
+                        stampId: model.vault.contacts[conv.contactId]?.accountId)
             VStack(alignment: .leading, spacing: 2) {
                 Text(model.vault.contacts[conv.contactId]?.displayName ?? model.vault.contacts[conv.contactId]?.username ?? conv.contactId)
                     .font(.system(size: 14, weight: .medium))
@@ -319,7 +401,21 @@ struct AvatarBadge: View {
     let theme: Theme
     /// Verified avatar bytes, when the profile supplied them (§31.4).
     var imageData: Data? = nil
+    /// The identity whose postmark stamps this avatar's corner, like the
+    /// web's Avatar stamp badge. A visual fingerprint: a substituted
+    /// account looks visibly different.
+    var stampId: String? = nil
     var body: some View {
+        base
+            .overlay(alignment: .bottomTrailing) {
+                if let stampId {
+                    PostmarkView(id: stampId, size: 18, dark: theme.isDark)
+                        .offset(x: 5, y: 5)
+                }
+            }
+    }
+    @ViewBuilder
+    private var base: some View {
         if let data = imageData, let img = NSImage(data: data) {
             Image(nsImage: img)
                 .resizable().scaledToFill()
