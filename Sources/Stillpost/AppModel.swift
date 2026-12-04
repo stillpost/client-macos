@@ -184,7 +184,9 @@ final class AppModel {
             guard b["account_id"] as? String == contact.accountId else {
                 throw RelayError.status("UNTRUSTED_CONTACT", "This address now belongs to a different account. Nothing was sent.")
             }
-            let devices = b["devices"] as? [[String: Any]] ?? []
+            // The sender's own device already holds the letter; sealing
+            // to it would only burn a prekey and queue a duplicate (§12.2).
+            let devices = (b["devices"] as? [[String: Any]] ?? []).filter { $0["device_id"] as? String != id.device_id }
             var ready = devices.filter { d in
                 guard let pk = d["prekey_spki"] as? String, !pk.isEmpty else { return false }
                 // A prekey the core cannot parse cannot receive anything;
@@ -257,7 +259,12 @@ final class AppModel {
             }
             do { _ = try await RelayTransport.control(id, relay.info, relay.url, Op.send, ["envelopes": envelopes]) }
             catch let e { lastSendError = "submit: \(e)"; throw e }
-            mark(address, id: msgId) { $0.state = "sent"; $0.id = realId }
+            mark(address, id: msgId) {
+                $0.state = "sent"
+                $0.id = realId
+                // A note to yourself is read the moment you write it.
+                if contact.accountId == id.account_id { $0.readAt = Int(Date().timeIntervalSince1970) }
+            }
             if let conv = vault.conversations[address], let sent = conv.messages.first(where: { $0.id == realId }) {
                 mirrorMessage(conv: conv, message: sent)
             }
