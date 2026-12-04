@@ -123,16 +123,10 @@ enum Smoke {
                 async let join: Void = newcomer.linkComplete(probe) { _ in }
                 // Holder polls for the request and approves.
                 var req: AppModel.PairingRequestInfo? = nil
-                var raw = ""
                 for _ in 0..<20 {
-                    if let relay = holder.relay, let id = holder.identity,
-                       let read = try? await RelayTransport.control(id, relay.info, relay.url, Op.pairingRead, ["beacon_key": adopted.beaconKey]) {
-                        raw = String(describing: read.keys.sorted())
-                        if read["request"] != nil { req = try? await holder.pairingPoll(adopted); break }
-                    } else { raw = "read failed" }
+                    if let r = try? await holder.pairingPoll(adopted) { req = r; break }
                     try await Task.sleep(nanoseconds: 500_000_000)
                 }
-                print("    holder read keys: \(raw)")
                 check("holder saw the join request", req != nil)
                 if let req {
                     do { try await holder.pairingApprove(adopted, req) }
@@ -141,6 +135,22 @@ enum Smoke {
                 do { try await join }
                 catch { print("    join error: \(error)") }
                 check("newcomer joined the account", newcomer.identity != nil && newcomer.relay?.account != nil)
+
+                // Mirror backfill (§15.8): the newcomer's first fetch
+                // asks siblings for everything since its watermark
+                // (zero); the holder answers with its letters.
+                _ = try? await newcomer.fetchOnce()
+                for _ in 0..<8 { _ = try? await holder.fetchOnce(); try await Task.sleep(nanoseconds: 400_000_000) }
+                for _ in 0..<8 { _ = try? await newcomer.fetchOnce(); try await Task.sleep(nanoseconds: 400_000_000) }
+                let mirrored = newcomer.vault.conversations.values.reduce(0) { $0 + $1.messages.count }
+                check("newcomer backfilled the holder's letters", mirrored >= 2)
+                if mirrored < 2 { print("    mirrored messages: \(mirrored)") }
+
+                // The profile a sibling published is visible to the new
+                // device through the directory (§31).
+                try await holder.publishProfile(["name": "Raj Test"])
+                let prof = try await newcomer.ownProfile()
+                check("newcomer sees the holder's profile", prof["name"] == "Raj Test")
             }
         } catch {
             print("reverse pairing failed: \(error)")
