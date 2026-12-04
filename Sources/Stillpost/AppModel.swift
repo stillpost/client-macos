@@ -39,6 +39,8 @@ final class AppModel {
     /// Relays this session already asked for a mirror backfill (§15.8),
     /// in memory like the web client's backfillDone set.
     var backfillDone: Set<String> = []
+    /// Last profile-sweep time per relay (§31.7), in memory.
+    var profileSweptAt: [String: Int] = [:]
     /// A stillpost://pair link that arrived while onboarding is showing.
     struct PairIntent: Equatable {
         let host: String
@@ -265,6 +267,8 @@ final class AppModel {
                 if vault.contacts[address] == nil {
                     vault.contacts[address] = Contact(id: address, accountId: senderAccount, rootSpki: senderRoot, username: senderUsername)
                 }
+                // Profiles travel with letters (§31.7).
+                ingestSenderProfile(item.sender_profile, root: senderRoot, address: address)
                 var conv = vault.conversations[address] ?? Conversation(id: address, relayId: relay.id, contactId: address)
                 let messageId = msg["message_id"] as? String ?? UUID().uuidString
                 if !conv.messages.contains(where: { $0.id == messageId }) {

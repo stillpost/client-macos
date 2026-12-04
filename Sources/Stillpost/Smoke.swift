@@ -146,11 +146,17 @@ enum Smoke {
                 check("newcomer backfilled the holder's letters", mirrored >= 2)
                 if mirrored < 2 { print("    mirrored messages: \(mirrored)") }
 
-                // The profile a sibling published is visible to the new
-                // device through the directory (§31).
+                // The profile a sibling published converges onto every
+                // device through the per-relay sweep (§31, §31.7).
                 try await holder.publishProfile(["name": "Raj Test"])
-                let prof = try await newcomer.ownProfile()
-                check("newcomer sees the holder's profile", prof["name"] == "Raj Test")
+                await newcomer.sweepProfiles()
+                check("newcomer adopted the sibling's profile",
+                      newcomer.relay?.account?.profile?["name"] == "Raj Test")
+                // And the reverse: the newcomer publishes, the holder adopts.
+                try await newcomer.publishProfile(["name": "New Kid"])
+                await holder.sweepProfiles()
+                check("holder adopted the newcomer's profile",
+                      holder.relay?.account?.profile?["name"] == "New Kid")
             }
         } catch {
             print("reverse pairing failed: \(error)")

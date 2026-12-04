@@ -34,6 +34,12 @@ struct Account: Codable {
     /// Watermark for device mirror backfill (§15.8): the last sync-req
     /// asked siblings for everything after this point.
     var mirrorSince: Int?
+    /// The account's published profile on THIS relay, adopted from the
+    /// directory (sequence-gated, §31): whichever device published last
+    /// wins, and every device converges on the sweep. Per-relay, because
+    /// the profile is published to and held by that relay.
+    var profile: [String: String]?
+    var profileSequence: Int?
 }
 
 struct Prekey: Codable {

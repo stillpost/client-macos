@@ -37,11 +37,23 @@ struct MainView: View {
             }
         }
         .task { await liveLoop() }
+        .task { await profileSweepLoop() }
     }
 
     private func liveLoop() async {
         _ = try? await model.fetchOnce()
         model.startStream()
+    }
+
+    /// Profiles converge slowly (§31.7): one sweep shortly after launch
+    /// - so a joined device picks up what a sibling published - then
+    /// every two minutes, per relay.
+    private func profileSweepLoop() async {
+        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        while true {
+            await model.sweepProfiles()
+            try? await Task.sleep(nanoseconds: 120_000_000_000)
+        }
     }
 }
 
@@ -81,9 +93,9 @@ struct ChatView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            AvatarBadge(name: model.vault.contacts[conv.contactId]?.username ?? conv.contactId, theme: theme)
+            AvatarBadge(name: model.vault.contacts[conv.contactId]?.displayName ?? model.vault.contacts[conv.contactId]?.username ?? conv.contactId, theme: theme)
             VStack(alignment: .leading, spacing: 0) {
-                Text(model.vault.contacts[conv.contactId]?.username ?? conv.contactId)
+                Text(model.vault.contacts[conv.contactId]?.displayName ?? model.vault.contacts[conv.contactId]?.username ?? conv.contactId)
                     .font(.system(size: 14, weight: .medium))
                     .foregroundColor(theme.text)
                 Text("end-to-end encrypted")

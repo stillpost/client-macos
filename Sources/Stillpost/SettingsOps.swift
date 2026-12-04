@@ -355,3 +355,68 @@ extension AppModel {
         return session
     }
 }
+
+// MARK: - Profile sync (§31, §31.7): per-relay, converging on the relay's
+// directory. Whichever device published last wins; every device adopts on
+// the sweep, and profiles also ride letters.
+
+extension AppModel {
+    private var profileSweptKey: String { "profileSwept:\(relay?.id ?? "?")" }
+
+    /// Adopts a profile record published by any device of this account:
+    /// verify against our own root, then accept only if it advances the
+    /// sequence we already hold.
+    func adoptOwnProfile(record: String?) async {
+        guard let record, !record.isEmpty, let relay = relay, let id = identity,
+              relay.account != nil else { return }
+        guard let p = try? Core.callObject("verify_profile", ["root_spki": id.root_spki, "record": record]),
+              let seq = p["sequence"] as? Int else { return }
+        if let prev = relay.account?.profileSequence, seq <= prev { return }
+        let records = p["records"] as? [String: String] ?? [:]
+        if let i = vault.relays.firstIndex(where: { $0.id == relay.id }) {
+            vault.relays[i].account?.profile = records
+            vault.relays[i].account?.profileSequence = seq
+            vault.save()
+        }
+    }
+
+    /// Ingests a profile that arrived with a letter (§31.7): the sender's
+    /// display name, verified against their root key.
+    func ingestSenderProfile(_ record: String?, root: String, address: String) {
+        guard let record, !record.isEmpty, let contact = vault.contacts[address] else { return }
+        guard let p = try? Core.callObject("verify_profile", ["root_spki": root, "record": record]),
+              let seq = p["sequence"] as? Int else { return }
+        let prev = contact.profileSequence ?? 0
+        guard seq > prev else { return }
+        let name = (p["records"] as? [String: String])?["name"] ?? ""
+        if var c = vault.contacts[address] {
+            c.displayName = name.isEmpty ? nil : name
+            c.profileSequence = seq
+            vault.contacts[address] = c
+        }
+    }
+
+    /// The slow sweep (§31.7): a quiet contact would never refresh, and
+    /// a device that joined later would never see the profile a sibling
+    /// published. One lookup for self, one per contact, every two
+    /// minutes per relay.
+    func sweepProfiles() async {
+        guard let relay = relay, let id = identity, relay.account != nil else { return }
+        let last = profileSweptAt[relay.id] ?? 0
+        let nowSec = Int(Date().timeIntervalSince1970)
+        guard nowSec - last >= 120 else { return }
+        profileSweptAt[relay.id] = nowSec
+        if let b = try? await RelayTransport.control(id, relay.info, relay.url, Op.lookup, ["address": addressOf(relay)]) {
+            await adoptOwnProfile(record: b["profile"] as? String)
+        }
+        for contact in vault.contacts.values {
+            guard contact.accountId != id.account_id else { continue }
+            let addr = contact.id
+            if let b = try? await RelayTransport.control(id, relay.info, relay.url, Op.lookup, ["address": addr]) {
+                if let record = b["profile"] as? String {
+                    ingestSenderProfile(record, root: contact.rootSpki, address: addr)
+                }
+            }
+        }
+    }
+}
