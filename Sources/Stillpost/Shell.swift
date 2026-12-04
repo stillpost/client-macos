@@ -180,7 +180,7 @@ struct ChatListPane: View {
 
     private var sorted: [Conversation] {
         model.vault.conversations.values
-            .filter { query.isEmpty || model.vault.contacts[$0.contactId]?.username.localizedCaseInsensitiveContains(query) == true || $0.id.localizedCaseInsensitiveContains(query) }
+            .filter { query.isEmpty || (model.vault.contacts[$0.contactId]?.displayName ?? model.vault.contacts[$0.contactId]?.username)?.localizedCaseInsensitiveContains(query) == true || $0.id.localizedCaseInsensitiveContains(query) }
             .sorted { $0.updatedAt > $1.updatedAt }
     }
 
@@ -272,9 +272,9 @@ struct ChatRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            AvatarBadge(name: model.vault.contacts[conv.contactId]?.username ?? conv.contactId, theme: theme)
+            AvatarBadge(name: model.vault.contacts[conv.contactId]?.displayName ?? model.vault.contacts[conv.contactId]?.username ?? conv.contactId, theme: theme)
             VStack(alignment: .leading, spacing: 2) {
-                Text(model.vault.contacts[conv.contactId]?.username ?? conv.contactId)
+                Text(model.vault.contacts[conv.contactId]?.displayName ?? model.vault.contacts[conv.contactId]?.username ?? conv.contactId)
                     .font(.system(size: 14, weight: .medium))
                     .foregroundColor(theme.text)
                     .lineLimit(1)

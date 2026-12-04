@@ -133,10 +133,14 @@ struct ProfilePane: View {
     @State private var saved = false
     @State private var error = ""
 
+    /// The per-relay cached profile: whichever device published last
+    /// wins, and the sweep keeps it current (§31).
+    private var cached: [String: String] { model.relay?.account?.profile ?? [:] }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionTitle("Profile", theme)
-            note("Published to the relay, signed by your account root. People can still rename you for themselves.", theme)
+            note("Published to this relay, signed by your account root. Your other devices adopt it from the relay; people can still rename you for themselves.", theme)
             field("Name", $name, "How you'd like to appear")
             field("Pronouns", $pronouns, "they/them")
             field("Location", $location, "City, or anything you like")
@@ -195,11 +199,18 @@ struct ProfilePane: View {
         .task {
             guard !loaded else { return }
             loaded = true
-            if let p = try? await model.ownProfile() {
-                name = p["name"] ?? ""; pronouns = p["pronouns"] ?? ""
-                location = p["location"] ?? ""; description = p["description"] ?? ""; url = p["url"] ?? ""
-            }
+            // Seed the fields from the per-relay cache, then refresh the
+            // cache from the relay once so a joined device converges.
+            apply(cached)
+            await model.sweepProfiles()
+            apply(cached)
         }
+    }
+
+    private func apply(_ p: [String: String]) {
+        guard name.isEmpty && pronouns.isEmpty && location.isEmpty && url.isEmpty && description.isEmpty else { return }
+        name = p["name"] ?? ""; pronouns = p["pronouns"] ?? ""
+        location = p["location"] ?? ""; description = p["description"] ?? ""; url = p["url"] ?? ""
     }
 
     private func field(_ label: String, _ binding: Binding<String>, _ placeholder: String) -> some View {

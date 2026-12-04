@@ -14,6 +14,11 @@ struct Contact: Codable {
     /** Unix time the account blocked this contact. Their letters are
      * acknowledged and dropped on arrival - never decrypted into view. */
     var blockedAt: Int?
+    /** The name from the contact's published profile, when one arrived
+     * with a letter or a lookup (§31.7). */
+    var displayName: String?
+    /** Sequence of the last profile record ingested for this contact. */
+    var profileSequence: Int?
 }
 
 struct Message: Codable, Identifiable {
