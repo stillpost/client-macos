@@ -84,7 +84,7 @@ extension AppModel {
         guard let relay = relay, let id = identity else { return nil }
         let read = try await RelayTransport.control(id, relay.info, relay.url, Op.pairingRead, ["beacon_key": session.beaconKey])
         guard let request = read["request"] as? String else { return nil }
-        let info = try Core.callObject("pairing_request_info", ["request": request])
+        let info = try Core.callObject("pairing_request_read", ["request": request])
         return PairingRequestInfo(deviceLabel: info["device_id"] as? String ?? "new device",
                                   encryptionSpki: info["encryption_spki"] as? String ?? "")
     }
@@ -169,7 +169,7 @@ extension AppModel {
         let device = try Core.callObject("pairing_identity_new")
         let read: [String: Any]
         do {
-            read = try await RelayTransport.control(try deviceIdentity(device), found.info, found.url, Op.pairingRead,
+                    read = try await RelayTransport.controlDevice(device, found.info, found.url, Op.pairingRead,
                                                     ["unregistered": true, "beacon_key": key["beacon_key"] as? String ?? ""])
         } catch let e as RelayError {
             if case .status("PAIRING_NOT_FOUND", _) = e {
@@ -198,7 +198,7 @@ extension AppModel {
         onStep("Asking the other device…")
         let device = p.device
         let request = try Core.callObject("pairing_request_new", ["identity": device, "now": Int(Date().timeIntervalSince1970)])["request"] as? String ?? ""
-        _ = try await RelayTransport.control(try deviceIdentity(device), p.info, p.url, Op.pairingWrite,
+                _ = try await RelayTransport.controlDevice(device, p.info, p.url, Op.pairingWrite,
                                              ["beacon_key": p.beaconKey, "request": request])
 
         onStep("Waiting for the other device to approve…")
@@ -206,7 +206,7 @@ extension AppModel {
         for _ in 0..<150 {
             if Task.isCancelled { throw CancellationError() }
             try await Task.sleep(nanoseconds: 2_000_000_000)
-            let read = try await RelayTransport.control(try deviceIdentity(device), p.info, p.url, Op.pairingRead,
+                        let read = try await RelayTransport.controlDevice(device, p.info, p.url, Op.pairingRead,
                                                         ["unregistered": true, "beacon_key": p.beaconKey])
             response = read["response"] as? String
             if response != nil { break }
@@ -255,12 +255,11 @@ extension AppModel {
                                            prekeys: prekeys.keep,
                                            createdAt: Int(Date().timeIntervalSince1970)))
         vault.identity = identity
+        // Replace any earlier entry for this relay (e.g. one added by
+        // the trust step before the code was shown) - never duplicate.
+        vault.relays.removeAll { $0.id == relay.id || $0.host == relay.host }
         vault.relays.append(relay)
         vault.save()
-    }
-
-    private func deviceIdentity(_ device: [String: Any]) throws -> Identity {
-        try JSONDecoder().decode(Identity.self, from: JSONSerialization.data(withJSONObject: device))
     }
 
     private struct Prekeys {
