@@ -445,13 +445,18 @@ extension AppModel {
               relay.account != nil else { return }
         guard let p = try? Core.callObject("verify_profile", ["root_spki": id.root_spki, "record": record]),
               let seq = p["sequence"] as? Int else { return }
-        if let prev = relay.account?.profileSequence, seq <= prev { return }
+        // An empty cache holds no sequence: a decode bug once left
+        // profile {} at a high sequence, which would have blocked every
+        // later adoption. Records decide, not a bare number.
+        if let prev = relay.account?.profileSequence, !(relay.account?.profile ?? [:]).isEmpty, seq <= prev { return }
         let all = p["records"] as? [String: Any]
         let records = Self.textRecords(all)
         let ref = Self.avatarRef(from: all)
         guard let i = vault.relays.firstIndex(where: { $0.id == relay.id }) else { return }
         vault.relays[i].account?.profile = records
-        vault.relays[i].account?.profileSequence = seq
+        // Sequence is only meaningful alongside records: an empty record
+        // set resets the gate so the next real publish adopts.
+        vault.relays[i].account?.profileSequence = records.isEmpty ? nil : seq
         // Avatar: adopt the reference; fetch bytes if we don't hold them.
         let prevRef = vault.relays[i].account?.avatar
         vault.relays[i].account?.avatar = ref
@@ -469,7 +474,7 @@ extension AppModel {
         guard let record, !record.isEmpty, let contact = vault.contacts[address] else { return }
         guard let p = try? Core.callObject("verify_profile", ["root_spki": root, "record": record]),
               let seq = p["sequence"] as? Int else { return }
-        let prev = contact.profileSequence ?? 0
+        let prev = (contact.displayName == nil && contact.avatar == nil) ? 0 : (contact.profileSequence ?? 0)
         guard seq > prev else { return }
         let all = p["records"] as? [String: Any]
         let name = Self.textRecords(all)["name"] ?? ""
