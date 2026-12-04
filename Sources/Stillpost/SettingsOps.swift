@@ -21,32 +21,106 @@ extension AppModel {
 
     /// Publishes a profile: signed by the account root (§31), sequence
     /// advanced past whatever the relay currently holds.
-    func publishProfile(_ text: [String: String]) async throws {
+    /// Publishes the profile, optionally with a new avatar. `avatar` is
+    /// the picked image data (any format NSImage can read); 'keep' reuses
+    /// the published one; nil removes it. Sequence is time-based like the
+    /// web (§31): max(prev+1, now), so a restored device never collides.
+    func publishProfile(_ text: [String: String], avatar: Data? = nil, avatarType: String = "image/png", keepAvatar: Bool = false) async throws {
         guard let relay = relay, let id = identity else { throw RelayError.unreachable("No account.") }
         let b = try await RelayTransport.control(id, relay.info, relay.url, Op.lookup, ["address": addressOf(relay)])
         var sequence = 0
+        var prevAvatar: AvatarRef?
         if let recordHex = b["profile"] as? String,
            let prev = try? Core.callObject("verify_profile", ["root_spki": id.root_spki, "record": recordHex]) {
             sequence = prev["sequence"] as? Int ?? 0
+            prevAvatar = Self.avatarRef(from: prev["records"] as? [String: Any])
         }
         var records: [String: Any] = text.filter { !$0.value.isEmpty }
         records["relay.primary"] = "\(relay.id)@\(relay.host)"
+        var upload: String?
+        var newRef: AvatarRef?
+        if let bytes = avatar {
+            upload = Self.hex(bytes)
+            let digest = try Core.call("sha384", ["data": upload ?? ""]) as? String ?? ""
+            newRef = AvatarRef(media_type: avatarType, digest: digest, length: bytes.count)
+        } else if keepAvatar, let prevAvatar {
+            newRef = prevAvatar
+        }
+        if let ref = newRef {
+            records["avatar"] = ["media_type": ref.media_type, "digest": ref.digest, "length": ref.length]
+        }
+        let nowSec = Int(Date().timeIntervalSince1970)
         let signed = try Core.callObject("sign_profile", [
             "identity": JSONValue.of(id),
             "records": records,
-            "sequence": sequence + 1,
-            "now": Int(Date().timeIntervalSince1970),
+            "sequence": max(sequence + 1, nowSec),
+            "now": nowSec,
         ])
-        _ = try await RelayTransport.control(id, relay.info, relay.url, Op.profilePublish, ["record": signed["record"] as? String ?? ""])
+        var body: [String: Any] = ["record": signed["record"] as? String ?? ""]
+        if let upload { body["avatar"] = upload }
+        _ = try await RelayTransport.control(id, relay.info, relay.url, Op.profilePublish, body)
+        // Adopt our own publish immediately (the sweep would too).
+        await adoptOwnProfile(record: signed["record"] as? String)
+        if let bytes = avatar, let ref = newRef {
+            storeOwnAvatar(ref, bytes: bytes)
+        }
     }
 
     /// The current published profile, verified, for the settings pane.
+    /// Text records only - the avatar rides the Account cache.
     func ownProfile() async throws -> [String: String] {
         guard let relay = relay, let id = identity else { return [:] }
         let b = try await RelayTransport.control(id, relay.info, relay.url, Op.lookup, ["address": addressOf(relay)])
         guard let recordHex = b["profile"] as? String else { return [:] }
         let p = try Core.callObject("verify_profile", ["root_spki": id.root_spki, "record": recordHex])
-        return p["records"] as? [String: String] ?? [:]
+        return Self.textRecords(p["records"] as? [String: Any])
+    }
+
+    /// Text records only: the avatar is an object and goes to its own
+    /// reference. This split is why a naive [String: String] cast
+    /// silently produced an empty profile (§31 fix).
+    static func textRecords(_ records: [String: Any]?) -> [String: String] {
+        guard let records else { return [:] }
+        return records.filter { $0.value is String && $0.key != "avatar" }.mapValues { $0 as! String }
+    }
+
+    static func avatarRef(from records: [String: Any]?) -> AvatarRef? {
+        guard let a = records?["avatar"] as? [String: Any],
+              let mt = a["media_type"] as? String, let d = a["digest"] as? String,
+              let n = a["length"] as? Int else { return nil }
+        return AvatarRef(media_type: mt, digest: d, length: n)
+    }
+
+    static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
+
+    /// Downloads and verifies an avatar by digest (§31.4): the bytes are
+    /// only shown when their sha384 matches the published reference.
+    func fetchAvatar(accountId: String, ref: AvatarRef) async -> Data? {
+        guard let relay = relay, let id = identity else { return nil }
+        guard let b = try? await RelayTransport.control(id, relay.info, relay.url, Op.profileAvatar, ["account_id": accountId, "digest": ref.digest]),
+              let hexData = b["avatar"] as? String,
+              let bytes = Self.bytes(hexData) else { return nil }
+        guard (try? Core.call("sha384", ["data": hexData]) as? String) == ref.digest else { return nil }
+        return bytes
+    }
+
+    static func bytes(_ hexString: String) -> Data? {
+        var data = Data(capacity: hexString.count / 2)
+        var index = hexString.startIndex
+        while index < hexString.endIndex {
+            let next = hexString.index(index, offsetBy: 2, limitedBy: hexString.endIndex) ?? hexString.endIndex
+            guard let byte = UInt8(hexString[index..<next], radix: 16) else { return nil }
+            data.append(byte)
+            index = next
+        }
+        return data
+    }
+
+    func storeOwnAvatar(_ ref: AvatarRef, bytes: Data) {
+        guard let relay = relay, let i = vault.relays.firstIndex(where: { $0.id == relay.id }) else { return }
+        vault.relays[i].account?.avatar = ref
+        vault.relays[i].account?.avatarData = bytes
+        vault.save()
     }
 
     // MARK: Pairing (§18.3) — this device holds the account and provisions another.
@@ -372,27 +446,47 @@ extension AppModel {
         guard let p = try? Core.callObject("verify_profile", ["root_spki": id.root_spki, "record": record]),
               let seq = p["sequence"] as? Int else { return }
         if let prev = relay.account?.profileSequence, seq <= prev { return }
-        let records = p["records"] as? [String: String] ?? [:]
-        if let i = vault.relays.firstIndex(where: { $0.id == relay.id }) {
-            vault.relays[i].account?.profile = records
-            vault.relays[i].account?.profileSequence = seq
-            vault.save()
+        let all = p["records"] as? [String: Any]
+        let records = Self.textRecords(all)
+        let ref = Self.avatarRef(from: all)
+        guard let i = vault.relays.firstIndex(where: { $0.id == relay.id }) else { return }
+        vault.relays[i].account?.profile = records
+        vault.relays[i].account?.profileSequence = seq
+        // Avatar: adopt the reference; fetch bytes if we don't hold them.
+        let prevRef = vault.relays[i].account?.avatar
+        vault.relays[i].account?.avatar = ref
+        if ref?.digest != prevRef?.digest { vault.relays[i].account?.avatarData = nil }
+        vault.save()
+        if let ref, vault.relays[i].account?.avatarData == nil,
+           let bytes = await fetchAvatar(accountId: id.account_id, ref: ref) {
+            storeOwnAvatar(ref, bytes: bytes)
         }
     }
 
     /// Ingests a profile that arrived with a letter (§31.7): the sender's
     /// display name, verified against their root key.
-    func ingestSenderProfile(_ record: String?, root: String, address: String) {
+    func ingestSenderProfile(_ record: String?, root: String, address: String) async {
         guard let record, !record.isEmpty, let contact = vault.contacts[address] else { return }
         guard let p = try? Core.callObject("verify_profile", ["root_spki": root, "record": record]),
               let seq = p["sequence"] as? Int else { return }
         let prev = contact.profileSequence ?? 0
         guard seq > prev else { return }
-        let name = (p["records"] as? [String: String])?["name"] ?? ""
-        if var c = vault.contacts[address] {
-            c.displayName = name.isEmpty ? nil : name
-            c.profileSequence = seq
+        let all = p["records"] as? [String: Any]
+        let name = Self.textRecords(all)["name"] ?? ""
+        let ref = Self.avatarRef(from: all)
+        guard var c = vault.contacts[address] else { return }
+        c.displayName = name.isEmpty ? nil : name
+        c.profileSequence = seq
+        let prevRef = c.avatar
+        c.avatar = ref
+        if ref?.digest != prevRef?.digest { c.avatarData = nil }
+        vault.contacts[address] = c
+        vault.save()
+        if let ref, vault.contacts[address]?.avatarData == nil,
+           let bytes = await fetchAvatar(accountId: c.accountId, ref: ref) {
+            c.avatarData = bytes
             vault.contacts[address] = c
+            vault.save()
         }
     }
 
@@ -400,11 +494,11 @@ extension AppModel {
     /// a device that joined later would never see the profile a sibling
     /// published. One lookup for self, one per contact, every two
     /// minutes per relay.
-    func sweepProfiles() async {
+    func sweepProfiles(force: Bool = false) async {
         guard let relay = relay, let id = identity, relay.account != nil else { return }
         let last = profileSweptAt[relay.id] ?? 0
         let nowSec = Int(Date().timeIntervalSince1970)
-        guard nowSec - last >= 120 else { return }
+        guard force || nowSec - last >= 120 else { return }
         profileSweptAt[relay.id] = nowSec
         if let b = try? await RelayTransport.control(id, relay.info, relay.url, Op.lookup, ["address": addressOf(relay)]) {
             await adoptOwnProfile(record: b["profile"] as? String)
@@ -414,7 +508,7 @@ extension AppModel {
             let addr = contact.id
             if let b = try? await RelayTransport.control(id, relay.info, relay.url, Op.lookup, ["address": addr]) {
                 if let record = b["profile"] as? String {
-                    ingestSenderProfile(record, root: contact.rootSpki, address: addr)
+                    await ingestSenderProfile(record, root: contact.rootSpki, address: addr)
                 }
             }
         }

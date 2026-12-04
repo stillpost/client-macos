@@ -2,6 +2,7 @@
 // on one relay, deliver a letter from one to the other, verify the
 // plaintext round-trips. Exits 0 only when every check passes.
 
+import AppKit
 import Foundation
 import SPCore
 
@@ -149,14 +150,30 @@ enum Smoke {
                 // The profile a sibling published converges onto every
                 // device through the per-relay sweep (§31, §31.7).
                 try await holder.publishProfile(["name": "Raj Test"])
-                await newcomer.sweepProfiles()
+                await newcomer.sweepProfiles(force: true)
                 check("newcomer adopted the sibling's profile",
                       newcomer.relay?.account?.profile?["name"] == "Raj Test")
                 // And the reverse: the newcomer publishes, the holder adopts.
                 try await newcomer.publishProfile(["name": "New Kid"])
-                await holder.sweepProfiles()
+                await holder.sweepProfiles(force: true)
                 check("holder adopted the newcomer's profile",
                       holder.relay?.account?.profile?["name"] == "New Kid")
+                // A profile with a picture syncs too: the avatar reference
+                // rides the record, the bytes ride the relay (§31.4).
+                let img = NSImage(size: NSSize(width: 8, height: 8))
+                img.lockFocus()
+                NSColor.systemTeal.setFill()
+                NSBezierPath(rect: NSRect(x: 0, y: 0, width: 8, height: 8)).fill()
+                img.unlockFocus()
+                let png = NSBitmapImageRep(data: img.tiffRepresentation!)!
+                    .representation(using: .png, properties: [:])!
+                try await holder.publishProfile(["name": "Raj Test"], avatar: png)
+
+                await newcomer.sweepProfiles(force: true)
+                check("newcomer adopted the avatar reference",
+                      newcomer.relay?.account?.avatar?.digest == holder.relay?.account?.avatar?.digest)
+                check("newcomer downloaded verified avatar bytes",
+                      newcomer.relay?.account?.avatarData != nil)
             }
         } catch {
             print("reverse pairing failed: \(error)")

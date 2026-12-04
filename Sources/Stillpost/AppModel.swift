@@ -15,6 +15,7 @@ enum Op {
     static let ack = 6
     static let subscribe = 11
     static let profilePublish = 9
+    static let profileAvatar = 10
     static let pairingOpen = 16
     static let pairingRead = 17
     static let pairingWrite = 18
@@ -268,7 +269,7 @@ final class AppModel {
                     vault.contacts[address] = Contact(id: address, accountId: senderAccount, rootSpki: senderRoot, username: senderUsername)
                 }
                 // Profiles travel with letters (§31.7).
-                ingestSenderProfile(item.sender_profile, root: senderRoot, address: address)
+                await ingestSenderProfile(item.sender_profile, root: senderRoot, address: address)
                 var conv = vault.conversations[address] ?? Conversation(id: address, relayId: relay.id, contactId: address)
                 let messageId = msg["message_id"] as? String ?? UUID().uuidString
                 if !conv.messages.contains(where: { $0.id == messageId }) {

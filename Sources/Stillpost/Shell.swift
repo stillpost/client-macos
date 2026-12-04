@@ -129,11 +129,20 @@ struct NavRail: View {
 
     var body: some View {
         VStack(spacing: 4) {
-            Circle()
-                .fill(theme.accent.opacity(0.25))
-                .frame(width: 34, height: 34)
-                .overlay(Text(initials).font(.system(size: 13, weight: .semibold)).foregroundColor(theme.accent))
-                .padding(.bottom, 14)
+            if let data = model.relay?.account?.avatarData, let img = NSImage(data: data) {
+                Image(nsImage: img)
+                    .resizable().scaledToFill()
+                    .frame(width: 34, height: 34)
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(theme.secondary.opacity(0.3), lineWidth: 1))
+                    .padding(.bottom, 14)
+            } else {
+                Circle()
+                    .fill(theme.accent.opacity(0.25))
+                    .frame(width: 34, height: 34)
+                    .overlay(Text(initials).font(.system(size: 13, weight: .semibold)).foregroundColor(theme.accent))
+                    .padding(.bottom, 14)
+            }
             railButton(0, "Chats", icon: "message.fill")
             Spacer()
             railButton(2, "Settings", icon: "gearshape.fill")
@@ -272,7 +281,8 @@ struct ChatRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            AvatarBadge(name: model.vault.contacts[conv.contactId]?.displayName ?? model.vault.contacts[conv.contactId]?.username ?? conv.contactId, theme: theme)
+            AvatarBadge(name: model.vault.contacts[conv.contactId]?.displayName ?? model.vault.contacts[conv.contactId]?.username ?? conv.contactId, theme: theme,
+                        imageData: model.vault.contacts[conv.contactId]?.avatarData)
             VStack(alignment: .leading, spacing: 2) {
                 Text(model.vault.contacts[conv.contactId]?.displayName ?? model.vault.contacts[conv.contactId]?.username ?? conv.contactId)
                     .font(.system(size: 14, weight: .medium))
@@ -307,13 +317,23 @@ struct ChatRow: View {
 struct AvatarBadge: View {
     let name: String
     let theme: Theme
+    /// Verified avatar bytes, when the profile supplied them (§31.4).
+    var imageData: Data? = nil
     var body: some View {
-        Circle()
-            .fill(theme.secondary.opacity(0.25))
-            .frame(width: 42, height: 42)
-            .overlay(Text(String(name.prefix(1)).uppercased())
-                .font(.system(size: 16, weight: .medium))
-                .foregroundColor(theme.text))
+        if let data = imageData, let img = NSImage(data: data) {
+            Image(nsImage: img)
+                .resizable().scaledToFill()
+                .frame(width: 42, height: 42)
+                .clipShape(Circle())
+                .overlay(Circle().strokeBorder(theme.secondary.opacity(0.3), lineWidth: 1))
+        } else {
+            Circle()
+                .fill(theme.secondary.opacity(0.25))
+                .frame(width: 42, height: 42)
+                .overlay(Text(String(name.prefix(1)).uppercased())
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundColor(theme.text))
+        }
     }
 }
 

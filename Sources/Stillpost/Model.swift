@@ -19,6 +19,9 @@ struct Contact: Codable {
     var displayName: String?
     /** Sequence of the last profile record ingested for this contact. */
     var profileSequence: Int?
+    /** The contact's published avatar: reference plus verified bytes. */
+    var avatar: AvatarRef?
+    var avatarData: Data?
 }
 
 struct Message: Codable, Identifiable {
