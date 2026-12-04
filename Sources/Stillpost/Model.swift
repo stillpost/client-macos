@@ -36,6 +36,11 @@ struct Message: Codable, Identifiable {
     /// An attached file (§14): manifest + locations, prepared locally,
     /// uploaded as opaque ciphertext.
     var attachment: Attachment.Ref?
+    /// Unix time the peer acknowledged reading this letter (§ read
+    /// receipts): a second tick on own letters.
+    var readAt: Int?
+    /// Why a send failed, shown on the bubble instead of staying mute.
+    var error: String?
 }
 
 struct Conversation: Codable, Identifiable {
