@@ -389,9 +389,12 @@ extension AppModel {
     /// an account (creation failed or was cancelled).
     /// The 60-digit safety code two identities derive together; both
     /// sides must read the same digits in person (§ verification).
+    /// Takes the contact's ACCOUNT ID - the core parses both arguments
+    /// as key hex, so an address here fails with "odd-length hex".
     func safetyCode(contactId: String) async throws -> String {
         guard let id = identity else { throw RelayError.unreachable("No identity.") }
-        return try Core.call("safety_code", ["a": id.account_id, "b": contactId]) as? String ?? ""
+        let account = vault.contacts[contactId]?.accountId ?? contactId
+        return try Core.call("safety_code", ["a": id.account_id, "b": account]) as? String ?? ""
     }
 
     // MARK: Conversation ops (context menu, like the web's chat list)

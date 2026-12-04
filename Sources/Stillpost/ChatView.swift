@@ -399,6 +399,8 @@ struct VerifySheet: View {
     let model: AppModel
     let contactId: String
     let theme: Theme
+    /// The core and the postmarks both speak account ids, not addresses.
+    private var accountId: String { model.vault.contacts[contactId]?.accountId ?? contactId }
     @Environment(\.dismiss) private var dismiss
     @State private var code = ""
     @State private var confirm = false
@@ -415,7 +417,7 @@ struct VerifySheet: View {
                 DashedLink(theme: theme)
                     .frame(width: 56, height: 8)
                 VStack(spacing: 6) {
-                    PostmarkView(id: contactId, size: 64, dark: theme.isDark)
+                    PostmarkView(id: accountId, size: 64, dark: theme.isDark)
                     Text(model.vault.contacts[contactId]?.displayName ?? contactId)
                         .font(.caption).foregroundColor(theme.secondary)
                         .lineLimit(1)
@@ -464,7 +466,7 @@ struct VerifySheet: View {
         .padding(24)
         .frame(width: 460)
         .task {
-            do { code = try await model.safetyCode(contactId: contactId) }
+            do { code = try await model.safetyCode(contactId: accountId) }
             catch let err { error = err.localizedDescription }
         }
     }
