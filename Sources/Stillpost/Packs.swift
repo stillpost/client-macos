@@ -206,11 +206,12 @@ enum Packs {
             guard b["account_id"] as? String == contact.accountId else { return }
             let convId2 = try Core.call("conversation_id", ["a": id.account_id, "b": contact.accountId]) as? String ?? ""
             var targets: [[String: String]] = ((b["devices"] as? [[String: Any]]) ?? []).compactMap { d in
-                guard let pk = d["prekey_spki"] as? String else { return nil }
+                guard let pk = d["prekey_spki"] as? String, !pk.isEmpty,
+                      (try? Core.callObject("fingerprint", ["spki": pk])) != nil else { return nil }
                 return ["account_id": contact.accountId, "device_id": d["device_id"] as? String ?? "", "prekey_spki": pk, "server_id": relay.id]
             }
             // Siblings get a copy too (includeSiblings on the web).
-            for d in try await model.siblingDevices() {
+            for d in try await model.siblingDevices() where (try? Core.callObject("fingerprint", ["spki": d.prekey_spki])) != nil {
                 targets.append(["account_id": id.account_id, "device_id": d.device_id, "prekey_spki": d.prekey_spki, "server_id": relay.id])
             }
             var envelopes: [String] = []

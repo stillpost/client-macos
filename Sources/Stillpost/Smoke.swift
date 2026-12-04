@@ -226,3 +226,65 @@ enum Smoke {
         return failures == 0 ? 0 : 1
     }
 }
+
+extension Smoke {
+    /// Registers a throwaway account, looks up `address`, and prints the
+    /// device directory: per device, the prekey_spki length and whether
+    /// the core can parse it. Diagnoses "der: truncated header" sends.
+    static func probe(host: String, address: String) async -> Int32 {
+        print("probe: core \(Core.version) abi \(Core.abiVersion)")
+        do {
+            var v = Vault()
+            v.dir = FileManager.default.temporaryDirectory.appendingPathComponent("probe-\(UUID().uuidString)")
+            let model = AppModel(vault: v)
+            try await model.addRelay(host: host)
+            try await model.createAccount(handle: "px" + String(Int.random(in: 1000...9999)))
+            guard let relay = model.relay, let id = model.identity else {
+                print("probe: registration failed")
+                return 1
+            }
+            print("probe: throwaway \(model.addressOf(relay))")
+            let b = try await RelayTransport.control(id, relay.info, relay.url, Op.lookup, ["address": address])
+            print("probe: \(address) account_id=\(b["account_id"] as? String ?? "?")")
+            let devices = (b["devices"] as? [[String: Any]]) ?? []
+            print("probe: \(devices.count) device(s)")
+            for d in devices {
+                let did = d["device_id"] as? String ?? "?"
+                let pk = d["prekey_spki"] as? String
+                var parses = "no prekey"
+                if let pk {
+                    let ok = (try? Core.callObject("fingerprint", ["spki": pk])) != nil
+                    parses = "len=\(pk.count / 2)B parses=\(ok)"
+                }
+                print("probe:   device \(did.prefix(12))… \(parses)")
+            }
+            // Try a real seal to every ready device, like a send would.
+            for d in devices where d["prekey_spki"] != nil {
+                do {
+                    _ = try Core.callObject("seal_text", [
+                        "identity": JSONValue.of(id),
+                        "to": [
+                            "account_id": b["account_id"] as? String ?? "",
+                            "device_id": d["device_id"] as? String ?? "",
+                            "prekey_spki": d["prekey_spki"] as? String ?? "",
+                            "server_id": relay.id,
+                        ],
+                        "text": "probe",
+                        "now": Int(Date().timeIntervalSince1970),
+                        "ttl": 7 * 86400,
+                        "message_id": try Core.call("new_message_id", [:]) as? String ?? "",
+                    ])
+                    print("probe:   seal to \(String((d["device_id"] as? String ?? "?").prefix(12)))… ok")
+                } catch {
+                    print("probe:   seal to \(String((d["device_id"] as? String ?? "?").prefix(12)))… FAILED: \(error)")
+                }
+            }
+            _ = try? await RelayTransport.control(id, relay.info, relay.url, Op.accountDelete, [:])
+            print("probe: throwaway deleted")
+            return 0
+        } catch {
+            print("probe failed: \(error)")
+            return 1
+        }
+    }
+}
