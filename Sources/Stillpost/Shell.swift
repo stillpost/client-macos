@@ -195,6 +195,7 @@ struct ChatListPane: View {
     @Binding var collapsed: Bool
     @State private var query = ""
     @State private var newAddress = ""
+    @State private var showNewGroup = false
     @FocusState private var startFocused: Bool
     @State private var error = ""
 
@@ -327,6 +328,18 @@ struct ChatListPane: View {
                 }
                 .disabled(!newAddress.contains("@"))
                 .accessibilityIdentifier("start-chat")
+                Button {
+                    showNewGroup = true
+                } label: {
+                    Image(systemName: "person.2.fill")
+                        .foregroundColor(theme.accent)
+                        .accessibilityLabel(Text("New group"))
+                }
+                .help("New group")
+                .accessibilityIdentifier("new-group")
+            }
+            .sheet(isPresented: $showNewGroup) {
+                CreateGroupSheet(model: model, theme: theme)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -375,17 +388,46 @@ struct ChatRow: View {
     let theme: Theme
     let selected: Bool
 
+    private var groupName: String? {
+        guard let gid = conv.groupId else { return nil }
+        return model.vault.groups[gid]?.state.name ?? "Group"
+    }
+
+    private var lastLine: String {
+        if let gid = conv.groupId, let g = model.vault.groups[gid] {
+            if let last = conv.messages.last(where: { $0.event != true }) {
+                let who = last.from == "me" ? "You" : (g.member(last.sender ?? "")?.username ?? "Someone")
+                return "\(who): \(last.text)"
+            }
+            return "\(g.state.members.count) members"
+        }
+        return conv.messages.last?.text ?? "Tap to write"
+    }
+
     var body: some View {
         HStack(spacing: 12) {
-            AvatarBadge(name: model.vault.contacts[conv.contactId]?.displayName ?? model.vault.contacts[conv.contactId]?.username ?? conv.contactId, theme: theme,
-                        imageData: model.vault.contacts[conv.contactId]?.avatarData,
-                        stampId: model.vault.contacts[conv.contactId]?.accountId)
+            if let gid = conv.groupId, let g = model.vault.groups[gid] {
+                // A group wears its own mark: a rounded square with the
+                // group's initial, unlike a person's round avatar.
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(theme.accent.opacity(0.22))
+                    Text(String(g.state.name.prefix(1)).uppercased())
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(theme.accent)
+                }
+                .frame(width: 40, height: 40)
+            } else {
+                AvatarBadge(name: model.vault.contacts[conv.contactId]?.displayName ?? model.vault.contacts[conv.contactId]?.username ?? conv.contactId, theme: theme,
+                            imageData: model.vault.contacts[conv.contactId]?.avatarData,
+                            stampId: model.vault.contacts[conv.contactId]?.accountId)
+            }
             VStack(alignment: .leading, spacing: 2) {
-                Text(model.vault.contacts[conv.contactId]?.displayName ?? model.vault.contacts[conv.contactId]?.username ?? conv.contactId)
+                Text(groupName ?? (model.vault.contacts[conv.contactId]?.displayName ?? model.vault.contacts[conv.contactId]?.username ?? conv.contactId))
                     .font(.system(size: 14, weight: .medium))
                     .foregroundColor(theme.text)
                     .lineLimit(1)
-                Text(conv.messages.last?.text ?? "Tap to write")
+                Text(lastLine)
                     .font(.system(size: 13))
                     .foregroundColor(theme.secondary)
                     .lineLimit(1)

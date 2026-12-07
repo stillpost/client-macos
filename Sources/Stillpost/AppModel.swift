@@ -33,6 +33,7 @@ let PREKEY_LOW_WATER = 20
 let PREKEY_TTL = 14 * 86400
 let MESSAGE_TTL = 7 * 86400
 
+@MainActor
 @Observable
 final class AppModel {
     /// Which rail tab is selected: 0 chats, 2 settings. The menu bar
@@ -188,7 +189,9 @@ final class AppModel {
         }
         vault.conversations[address] = conv
         vault.save()
-        if hadUnread, let contact = vault.contacts[conv.contactId], let last = conv.messages.last {
+        // Groups have no device mirror: their read state lives in the
+        // group conversation only (§32.1 has no read receipts).
+        if conv.groupId == nil, hadUnread, let contact = vault.contacts[conv.contactId], let last = conv.messages.last {
             Task { await mirror(MirrorPayload(kind: "read", conv: contact.accountId, at: last.at)) }
         }
     }
@@ -216,7 +219,10 @@ final class AppModel {
         var msg = Message(id: msgId, from: "me", text: body, at: Int(Date().timeIntervalSince1970), state: "sending")
         msg.attachment = attachment
         vault.conversations[address]?.messages.append(msg)
-        vault.conversations[address]?.updatedAt = msg.at
+        if var cv = vault.conversations[address] {
+            cv.updatedAt = msg.at
+            vault.conversations[address] = cv
+        }
         vault.save()
         do {
             let b: [String: Any]
@@ -444,7 +450,7 @@ final class AppModel {
 
     /// One deterministic CBOR item header, exactly the web's hand-rolled
     /// bytes: <24 inline, 0x58/0x78 one-byte length, 0x79 two-byte.
-    static func cborHeader(major: UInt8, length: Int) -> [UInt8] {
+    nonisolated static func cborHeader(major: UInt8, length: Int) -> [UInt8] {
         let m = major << 5
         if length < 24 { return [m | UInt8(length)] }
         if length <= 0xff { return [m | 24, UInt8(length)] }
@@ -453,7 +459,7 @@ final class AppModel {
 
     /// Reads one CBOR text item: (string, next offset). Accepts the four
     /// definite forms the clients emit.
-    static func cborText(_ raw: Data, at o: Int) -> (String, Int)? {
+    nonisolated static func cborText(_ raw: Data, at o: Int) -> (String, Int)? {
         guard o < raw.count, raw[o] >> 5 == 3 else { return nil }
         let info = Int(raw[o] & 0x1f)
         var len = -1
@@ -710,6 +716,14 @@ final class AppModel {
                 if let eid = try? Core.call("envelope_id", ["envelope": item.envelope]) as? String { acks.append(eid) }
                 continue
             }
+            if (try? Core.call("cms_kind", ["envelope": item.envelope]) as? String) == "kek" {
+                // A group letter under a sender chain (§32.1.5): opened
+                // by open_group, not open_peer. Held texts are acked too —
+                // the device keeps them until the key lands.
+                _ = await receiveGroupText(relayIndex: relayIndex, item: item)
+                if let eid = try? Core.call("envelope_id", ["envelope": item.envelope]) as? String { acks.append(eid) }
+                continue
+            }
             do {
                 let msg = try Core.callObject("open_peer", [
                     "identity": JSONValue.of(id),
@@ -768,6 +782,18 @@ final class AppModel {
                 }
                 if contentType == 10 {
                     applyReaction(senderAccount: senderAccount, bodyHex: msg["body"] as? String ?? "")
+                    if let mid = msg["message_id"] as? String { acks.append(mid) }
+                    continue
+                }
+                // Group control (§32.1): state (64) and sender keys (65)
+                // travel pairwise; group letters (66) under sender keys.
+                if contentType == Groups.ctState {
+                    await receiveGroupState(relayIndex: relayIndex, msg: msg)
+                    if let mid = msg["message_id"] as? String { acks.append(mid) }
+                    continue
+                }
+                if contentType == Groups.ctSenderKey {
+                    receiveSenderKey(msg: msg)
                     if let mid = msg["message_id"] as? String { acks.append(mid) }
                     continue
                 }
@@ -867,7 +893,9 @@ final class AppModel {
         if !force, have >= PREKEY_LOW_WATER {
             if fresh.count != acct.prekeys.count {
                 acct.prekeys = fresh
-                vault.relays[relayIndex].account?.prekeys = fresh
+                var acct = vault.relays[relayIndex].account
+            acct?.prekeys = fresh
+            vault.relays[relayIndex].account = acct
                 vault.save()
             }
             return
@@ -887,7 +915,9 @@ final class AppModel {
             // key here failed the whole upload silently and left this
             // device unreceivable while the vault piled up fresh keys.
             _ = try await RelayTransport.control(id, relay.info, relay.url, Op.prekeyUpload, ["records": records])
-            vault.relays[relayIndex].account?.prekeys = keep
+            var acct = vault.relays[relayIndex].account
+            acct?.prekeys = keep
+            vault.relays[relayIndex].account = acct
             vault.save()
         }
     }

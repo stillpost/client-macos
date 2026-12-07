@@ -52,6 +52,14 @@ struct Message: Codable, Identifiable {
     var retracted: Bool?
     /// Emoji -> accounts that reacted, including this account (CT 10).
     var reactions: [String: [String]]?
+    /// The sender's account id, when it is neither "me" nor a 1:1 peer
+    /// (group letters are keyed by sender).
+    var sender: String?
+    /// A group event (§32.1.4): membership and rename notices render as
+    /// centred system rows, never bubbles.
+    var event: Bool?
+    /// A delivery note for a letter that reached some members only.
+    var detail: String?
 }
 
 struct Conversation: Codable, Identifiable {
@@ -71,6 +79,8 @@ struct Conversation: Codable, Identifiable {
     /// than this was already read on a sibling - it must not raise the
     /// badge, no matter which mirror packet lands first.
     var readUntil: Int?
+    /// Set on a group conversation (§32.1): the group's id.
+    var groupId: String?
 }
 
 struct Vault: Codable {
@@ -80,6 +90,12 @@ struct Vault: Codable {
     var conversations: [String: Conversation] = [:] // by address
     /// Sticker and emoji packs (§30.3).
     var packs: [Packs.Pack] = []
+    /// Groups (§32.1), by group id.
+    var groups: [String: MailGroup] = [:]
+    /// Sender keys that arrived before their group did.
+    var orphanChains: [OrphanChain] = []
+    /// Group letters held for chains that have not arrived yet.
+    var heldTexts: [HeldText] = []
     /// Where this vault persists. Tests and smoke runs point this at a
     /// temp directory so they can never touch a real user's vault.
     var dir: URL? = Vault.defaultDir()

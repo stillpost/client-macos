@@ -4,7 +4,7 @@
 import SwiftUI
 import SPCore
 
-let appModel = AppModel()
+@MainActor let appModel = AppModel()
 
 struct StillpostApp: App {
     var body: some Scene {

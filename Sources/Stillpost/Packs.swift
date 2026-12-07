@@ -47,7 +47,7 @@ enum Packs {
 
     /// Creates a pack from image files. Emoji are small; stickers may be
     /// larger. Returns nil when nothing usable was given.
-    static func create(_ model: AppModel, name: String, images: [(name: String, data: Data, type: String)], role: String) async throws -> Pack? {
+    @MainActor static func create(_ model: AppModel, name: String, images: [(name: String, data: Data, type: String)], role: String) async throws -> Pack? {
         let max = role == "emoji" ? EMOJI_MAX : STICKER_MAX
         var pack = Pack(id: "pack-\(UUID().uuidString)", name: name.trimmingCharacters(in: .whitespaces).isEmpty ? "Pack" : name.trimmingCharacters(in: .whitespaces), own: true, items: [])
         for img in images {
@@ -67,7 +67,7 @@ enum Packs {
         return pack
     }
 
-    static func delete(_ model: AppModel, packId: String) {
+    @MainActor static func delete(_ model: AppModel, packId: String) {
         model.vault.packs.removeAll { $0.id == packId }
         model.vault.save()
     }
@@ -116,7 +116,7 @@ enum Packs {
     }
 
     /// Uploads every item of a pack to one relay that isn't there yet.
-    static func upload(_ model: AppModel, _ relay: Relay, packId: String) async throws {
+    @MainActor static func upload(_ model: AppModel, _ relay: Relay, packId: String) async throws {
         guard let i = model.vault.packs.firstIndex(where: { $0.id == packId }),
               let id = model.identity else { return }
         for j in model.vault.packs[i].items.indices {
@@ -131,7 +131,7 @@ enum Packs {
     /// Imports a received pack, merging items into an existing pack of
     /// the same name by digest. Returns the pack id.
     @discardableResult
-    static func importPack(_ model: AppModel, decoded: Decoded) -> String? {
+    @MainActor static func importPack(_ model: AppModel, decoded: Decoded) -> String? {
         if let i = model.vault.packs.firstIndex(where: { $0.name == decoded.name }) {
             for it in decoded.items {
                 let digest = it.manifest["digest"] as? String ?? ""
@@ -154,7 +154,7 @@ enum Packs {
 
     /// Plaintext of a pack item: local store for own packs, else fetched
     /// and verified from the relay.
-    static func itemBytes(_ model: AppModel, _ item: Item) async throws -> Data {
+    @MainActor static func itemBytes(_ model: AppModel, _ item: Item) async throws -> Data {
         if let chunkCount = item.manifest["chunk_count"] as? Int {
             var whole = Data()
             var complete = true
@@ -172,7 +172,7 @@ enum Packs {
     /// Sends a sticker from a pack: an ordinary attachment letter whose
     /// manifest carries `sticker: true`, so old clients show a plain
     /// image. Makes sure the ciphertext sits on the conversation's relay.
-    static func sendSticker(_ model: AppModel, convId: String, packId: String, itemName: String) async {
+    @MainActor static func sendSticker(_ model: AppModel, convId: String, packId: String, itemName: String) async {
         guard let conv = model.vault.conversations[convId],
               let pack = model.vault.packs.first(where: { $0.id == packId }),
               let idx = pack.items.firstIndex(where: { $0.name == itemName }),
@@ -194,7 +194,7 @@ enum Packs {
 
     /// Shares a pack with a 1:1 peer as one content-type-11 letter, and
     /// records the share in the conversation.
-    static func shareTo(_ model: AppModel, convId: String, packId: String) async {
+    @MainActor static func shareTo(_ model: AppModel, convId: String, packId: String) async {
         guard let conv = model.vault.conversations[convId],
               let pack = model.vault.packs.first(where: { $0.id == packId }),
               let relay = model.relay, let id = model.identity,

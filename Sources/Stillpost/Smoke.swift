@@ -7,7 +7,7 @@ import Foundation
 import SPCore
 
 enum Smoke {
-    static func run(host: String) async -> Int32 {
+    @MainActor static func run(host: String) async -> Int32 {
         print("smoke: core \(Core.version) abi \(Core.abiVersion)")
         do {
             let id = try Core.callObject("new_identity")
@@ -315,6 +315,8 @@ enum Smoke {
             let caller = a
             let callee = b
             let callsA = caller.calls
+            // Headless: never touch the mic, speakers or ringtone.
+            await MainActor.run { caller.calls.silent = true; callee.calls.silent = true }
             let callsB = callee.calls
             let callAddr = caller.addressOf(callee.relay!)
             await MainActor.run { callsA.startCall(address: callAddr, video: false) }
@@ -361,6 +363,46 @@ enum Smoke {
             print("[\(checks)] call lifecycle: FAIL")
         }
 
+        // ---- Groups (§32.1): create with the peer, invite them, and
+        // trade letters under sender keys.
+        do {
+            let addr = a.addressOf(b.relay!)
+            let convId = try await a.createGroup(name: "Smoke Group", addresses: [addr])
+            // B learns of the group from the pairwise state letter.
+            var bJoined = false
+            for _ in 0..<20 {
+                _ = try? await b.fetchOnce()
+                if b.vault.groups.values.first(where: { $0.state.name == "Smoke Group" }) != nil { bJoined = true; break }
+                try await Task.sleep(nanoseconds: 500_000_000)
+            }
+            check("B was invited to the group", bJoined)
+            if bJoined {
+                let gid = b.vault.groups.values.first(where: { $0.state.name == "Smoke Group" })!.id
+                let bConv = Groups.convId(gid)
+                try await b.sendGroup(bConv, "hello from the group")
+                var aSaw = false
+                for _ in 0..<20 {
+                    _ = try? await a.fetchOnce()
+                    if a.vault.conversations[convId]?.messages.contains(where: { $0.text == "hello from the group" }) == true { aSaw = true; break }
+                    try await Task.sleep(nanoseconds: 500_000_000)
+                }
+                check("A read B's group letter", aSaw)
+                try await a.sendGroup(convId, "hello back from the admin")
+                var bSaw = false
+                for _ in 0..<20 {
+                    _ = try? await b.fetchOnce()
+                    if b.vault.conversations[bConv]?.messages.contains(where: { $0.text == "hello back from the admin" }) == true { bSaw = true; break }
+                    try await Task.sleep(nanoseconds: 500_000_000)
+                }
+                check("B read A's group letter", bSaw)
+            }
+        } catch {
+            print("group failed: \(error)")
+            failures += 1
+            checks += 1
+            print("[\(checks)] group round trip: FAIL")
+        }
+
         print(failures == 0 ? "SMOKE OK (\(checks) checks)" : "SMOKE FAILED (\(failures) of \(checks) checks failed)")
         return failures == 0 ? 0 : 1
     }
@@ -370,7 +412,7 @@ extension Smoke {
     /// Registers a throwaway account, looks up `address`, and prints the
     /// device directory: per device, the prekey_spki length and whether
     /// the core can parse it. Diagnoses "der: truncated header" sends.
-    static func probe(host: String, address: String) async -> Int32 {
+    @MainActor static func probe(host: String, address: String) async -> Int32 {
         print("probe: core \(Core.version) abi \(Core.abiVersion)")
         do {
             var v = Vault()

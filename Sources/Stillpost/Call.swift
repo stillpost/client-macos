@@ -46,6 +46,11 @@ final class CallModel: ObservableObject {
 
     nonisolated(unsafe) weak var model: AppModel?
 
+    /// Headless tests run calls without touching any audio hardware:
+    /// no mic tap, no speaker node, no ringtone. Signalling and the
+    /// media engine connect exactly as they would in the app.
+    var silent = false
+
     var isIdle: Bool { phase == .idle }
 
     private var callId = ""
@@ -211,8 +216,10 @@ final class CallModel: ObservableObject {
         engine = e
         _ = Core.callSetKeys(e, myKid: 2, peerKid: 1, secret: secret)
         phase = .ringing
-        ringtone = Ringtone()
-        ringtone?.start()
+        if !silent {
+            ringtone = Ringtone()
+            ringtone?.start()
+        }
         armRingTimer(message: "No answer")
     }
 
@@ -348,7 +355,7 @@ final class CallModel: ObservableObject {
     }
 
     private func startAudio() {
-        guard audio == nil, engine != 0 else { return }
+        guard !silent, audio == nil, engine != 0 else { return }
         let a = CallAudio(engine: engine)
         a.start()
         audio = a

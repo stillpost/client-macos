@@ -65,8 +65,15 @@ struct MainView: View {
                     // would otherwise keep one identity across switches
                     // and onAppear - which clears the unread badge -
                     // would only ever fire for the first chat opened.
-                    ChatView(model: model, conv: conv, theme: theme)
-                        .id(conv.id)
+                    // A group conversation has its own screen (§32.1.4):
+                    // no reply/edit machinery, member sheet instead.
+                    if conv.groupId != nil {
+                        GroupScreen(model: model, conv: conv, theme: theme)
+                            .id(conv.id)
+                    } else {
+                        ChatView(model: model, conv: conv, theme: theme)
+                            .id(conv.id)
+                    }
                 } else {
                     ZStack {
                         theme.chatBg

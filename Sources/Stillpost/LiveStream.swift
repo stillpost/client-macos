@@ -6,6 +6,7 @@
 import Foundation
 import SPCore
 
+@MainActor
 final class LiveStream: NSObject {
     private let model: AppModel
     private var task: URLSessionWebSocketTask?
@@ -114,7 +115,10 @@ final class LiveStream: NSObject {
         task = nil
         let wait = min(backoff * 2, 30)
         backoff = wait
-        DispatchQueue.global().asyncAfter(deadline: .now() + wait * (0.75 + Double.random(in: 0...0.5))) { [weak self] in
+        // The reconnect hops back through the main actor: the model's
+        // vault is only touched there.
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(wait * (0.75 + Double.random(in: 0...0.5)) * 1_000_000_000))
             self?.connect()
         }
     }

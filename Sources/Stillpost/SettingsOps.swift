@@ -91,7 +91,7 @@ extension AppModel {
         return AvatarRef(media_type: mt, digest: d, length: n)
     }
 
-    static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
+    nonisolated static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
 
     /// Downloads and verifies an avatar by digest (§31.4): the bytes are
     /// only shown when their sha384 matches the published reference.
@@ -104,7 +104,7 @@ extension AppModel {
         return bytes
     }
 
-    static func bytes(_ hexString: String) -> Data? {
+    nonisolated static func bytes(_ hexString: String) -> Data? {
         var data = Data(capacity: hexString.count / 2)
         var index = hexString.startIndex
         while index < hexString.endIndex {
