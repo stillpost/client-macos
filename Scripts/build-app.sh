@@ -45,7 +45,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleDisplayName</key><string>Stillpost</string>
     <key>CFBundleIdentifier</key><string>dev.stillpost.mac</string>
     <key>CFBundleVersion</key><string>0.2.7</string>
-    <key>CFBundleShortVersionString</string><string>0.2.7</string>
+    <key>CFBundleShortVersionString</key><string>0.2.7</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleExecutable</key><string>Stillpost</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
