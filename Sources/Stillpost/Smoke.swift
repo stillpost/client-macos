@@ -276,6 +276,27 @@ enum Smoke {
                       newcomer.relay?.account?.avatar?.digest == holder.relay?.account?.avatar?.digest)
                 check("newcomer downloaded verified avatar bytes",
                       newcomer.relay?.account?.avatarData != nil)
+
+                // Read state mirrors to the sibling (§15.8): with the
+                // conversation closed, a letter arrives and raises the
+                // holder's badge; the holder's read then clears the
+                // newcomer's badge and earns the account's own letters
+                // their ticks over there.
+                let addrA = b.addressOf(a.relay!)
+                let addrB = a.addressOf(b.relay!)
+                b.selectedConversation = nil
+                await a.send(to: addrB, "one more for the badge")
+                _ = try? await b.fetchOnce()
+                b.clearUnread(address: addrA)
+                var readMirrored = false
+                for _ in 0..<10 {
+                    _ = try? await newcomer.fetchOnce()
+                    let c = newcomer.vault.conversations[addrA]
+                    readMirrored = (c?.unread ?? 0) == 0 && (c?.messages.first { $0.from == "me" && $0.readAt != nil } != nil)
+                    if readMirrored { break }
+                    try await Task.sleep(nanoseconds: 500_000_000)
+                }
+                check("sibling's read arrived", readMirrored)
             }
         } catch {
             print("reverse pairing failed: \(error)")

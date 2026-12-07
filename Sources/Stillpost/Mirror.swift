@@ -25,13 +25,14 @@ struct MirrorItem: Codable {
 }
 
 struct MirrorPayload: Codable {
-    var kind: String // msg | batch | sync-req
+    var kind: String // msg | batch | read | sync-req
     var conv: String?
     var root: String?
     var username: String?
     var message: MirrorMessage?
     var items: [MirrorItem]?
     var since: Int?
+    var at: Int?
 }
 
 extension AppModel {
@@ -170,10 +171,22 @@ extension AppModel {
             await serveSyncReq(since: p.since ?? 0)
         case "read":
             // A sibling's read state, syncing unread across devices
-            // (§15.8). This device tracks no unread counter yet, so
-            // there is nothing to apply - and it must never become a
-            // message row.
-            break
+            // (§15.8): the sibling read this conversation up to `at`.
+            // Clear the badge and mark this account's own letters read
+            // past that point - the ticks say what is true even when a
+            // wire receipt was missed.
+            if let convId = p.conv, let at = p.at {
+                let now = Int(Date().timeIntervalSince1970)
+                for (addr, var conv) in vault.conversations {
+                    guard let contact = vault.contacts[addr], contact.accountId == convId,
+                          let last = conv.messages.last, last.at <= at else { continue }
+                    for i in conv.messages.indices where conv.messages[i].from == "me" && conv.messages[i].at <= at && conv.messages[i].readAt == nil {
+                        conv.messages[i].readAt = now
+                    }
+                    conv.unread = nil
+                    vault.conversations[addr] = conv
+                }
+            }
         default:
             break
         }

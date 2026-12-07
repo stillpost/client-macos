@@ -146,8 +146,7 @@ final class AppModel {
         }
         vault.save()
         selectedConversation = address
-        vault.conversations[address]?.unread = nil
-        vault.save()
+        clearUnread(address: address)
     }
 
     func lookup(_ address: String) async throws -> [String: Any] {
@@ -171,14 +170,19 @@ final class AppModel {
         }
     }
 
-    /// Clears the unread count when a conversation is opened (the shell
-    /// calls this on selection; openConversation does the same for the
-    /// programmatic path).
+    /// Clears the unread count when a conversation is opened, and tells
+    /// the account's other devices how far this one read (§15.8): the
+    /// web's badge drops and its letters earn their ticks without
+    /// waiting for a wire receipt.
     func clearUnread(address: String) {
-        guard var conv = vault.conversations[address], (conv.unread ?? 0) > 0 else { return }
+        guard var conv = vault.conversations[address] else { return }
+        let hadUnread = (conv.unread ?? 0) > 0
         conv.unread = nil
         vault.conversations[address] = conv
         vault.save()
+        if hadUnread, let contact = vault.contacts[conv.contactId], let last = conv.messages.last {
+            Task { await mirror(MirrorPayload(kind: "read", conv: contact.accountId, at: last.at)) }
+        }
     }
 
     /// Sends a text letter: look up, verify the account, seal to every

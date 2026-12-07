@@ -47,7 +47,12 @@ struct MainView: View {
                     listDivider
                 }
                 if model.railTab == 0, let sel = model.selectedConversation, let conv = model.vault.conversations[sel] {
+                    // .id forces a fresh view per conversation: SwiftUI
+                    // would otherwise keep one identity across switches
+                    // and onAppear - which clears the unread badge -
+                    // would only ever fire for the first chat opened.
                     ChatView(model: model, conv: conv, theme: theme)
+                        .id(conv.id)
                 } else {
                     ZStack {
                         theme.chatBg
