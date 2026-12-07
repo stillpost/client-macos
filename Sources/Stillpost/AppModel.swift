@@ -790,9 +790,12 @@ final class AppModel {
                     conv.messages.append(received)
                     conv.updatedAt = conv.messages.last!.at
                     // Unread: a letter that arrived while this conversation
-                    // was not open (§ like the web's hidden-tab rule), and
-                    // never one the account has already read elsewhere.
-                    if selectedConversation != address, received.at > (conv.readUntil ?? 0) {
+                    // was not open (§ like the web's hidden-tab rule). No
+                    // watermark here — a direct letter is unread even when
+                    // it shares a second with an older read; only mirrored
+                    // letters (Mirror.swift) are watermarked, because a
+                    // sibling's read event can race its own letter copy.
+                    if selectedConversation != address {
                         conv.unread = (conv.unread ?? 0) + 1
                     }
                     if selectedConversation == address {
