@@ -485,7 +485,11 @@ extension Smoke {
             print("probe: fetch response keys: \(f.keys.sorted().joined(separator: ",")) prekeys_left=\(f["prekeys_left"] as? Int ?? -1)")
             _ = try? await RelayTransport.control(id, relay.info, relay.url, Op.accountDelete, [:])
             print("probe: throwaway deleted")
-            return 0
+                        // Leave nothing behind: erase this throwaway from the relay
+            // before exiting. Past probes could not do this, which is
+            // how a corpse like qx667897 accumulated.
+            _ = try? await RelayTransport.control(id, relay.info, relay.url, Op.accountDelete, ["confirm": true])
+return 0
         } catch {
             print("probe failed: \(error)")
             return 1
