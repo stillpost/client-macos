@@ -320,15 +320,20 @@ extension Smoke {
                 }
                 print("probe:   device \(did.prefix(12))… \(parses)")
             }
-            // Try a real seal to every ready device, like a send would.
-            for d in devices where d["prekey_spki"] != nil {
+            // Try a real seal to every READY device, like a send would:
+            // an entry without a parseable prekey is skipped, exactly as
+            // a sender's client skips it. Sealing to an empty SPKI only
+            // produces a misleading "der: truncated header".
+            for d in devices {
+                guard let pk = d["prekey_spki"] as? String, !pk.isEmpty,
+                      (try? Core.callObject("fingerprint", ["spki": pk])) != nil else { continue }
                 do {
                     _ = try Core.callObject("seal_text", [
                         "identity": JSONValue.of(id),
                         "to": [
                             "account_id": b["account_id"] as? String ?? "",
                             "device_id": d["device_id"] as? String ?? "",
-                            "prekey_spki": d["prekey_spki"] as? String ?? "",
+                            "prekey_spki": pk,
                             "server_id": relay.id,
                         ],
                         "text": "probe",
@@ -354,6 +359,11 @@ extension Smoke {
             let mine = ((me["devices"] as? [[String: Any]]) ?? []).first { $0["device_id"] as? String == id.device_id }
             let myPk = mine?["prekey_spki"] as? String
             print("probe: after upload, own entry prekey: \(myPk.map { "len=\($0.count / 2)B parses=\((try? Core.callObject("fingerprint", ["spki": $0])) != nil)" } ?? "still none")")
+            // Does this deployment report the device's unreserved prekey
+            // count on fetch? Older relays leave the label out, and every
+            // client's replenish then never fires.
+            let f = try await RelayTransport.control(id, relay.info, relay.url, Op.fetch, ["max": 0])
+            print("probe: fetch response keys: \(f.keys.sorted().joined(separator: ",")) prekeys_left=\(f["prekeys_left"] as? Int ?? -1)")
             _ = try? await RelayTransport.control(id, relay.info, relay.url, Op.accountDelete, [:])
             print("probe: throwaway deleted")
             return 0

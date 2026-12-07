@@ -63,6 +63,9 @@ final class AppModel {
     var lastSendError: String?
     /// The last receive failure, same purpose.
     var lastReceiveError: String?
+    /// The last prekey top-up failure: a dry pool is how an address
+    /// goes dark, so it is recorded, never swallowed.
+    var lastPrekeyError: String?
     /// Live delivery (§15.6); created on demand, one per process.
     private(set) var stream: LiveStream?
     func startStream() {
@@ -603,9 +606,10 @@ final class AppModel {
         let items = try JSONDecoder().decode([FetchItem].self, from: itemsData)
         try await handle(items)
         // The relay reports the pool level with every fetch (§13): trust
-        // it over the local list.
+        // it over the local list. A failed top-up is recorded, not
+        // swallowed — a silently dry pool is how the address goes dark.
         if let left = body["prekeys_left"] as? Int {
-            try? await replenish(relayLeft: left)
+            do { try await replenish(relayLeft: left) } catch { lastPrekeyError = "replenish: \(error)" }
         }
         await healOwnPrekeys()
         return items.count
@@ -760,8 +764,17 @@ final class AppModel {
         let have = relayLeft ?? fresh.count
         // Uploads replace the relay-side pool, so a replenish is only
         // worth doing below the low-water mark, and it always publishes
-        // a full target pool - never a delta.
-        if !force, have >= PREKEY_LOW_WATER { acct.prekeys = fresh; vault.relays[relayIndex].account?.prekeys = fresh; vault.save(); return }
+        // a full target pool - never a delta. The healthy path touches
+        // nothing: with the five-second check this runs all day, and a
+        // vault write every five seconds would be pure churn.
+        if !force, have >= PREKEY_LOW_WATER {
+            if fresh.count != acct.prekeys.count {
+                acct.prekeys = fresh
+                vault.relays[relayIndex].account?.prekeys = fresh
+                vault.save()
+            }
+            return
+        }
         acct.prekeys = fresh
         var records: [String] = []
         var keep: [Prekey] = fresh

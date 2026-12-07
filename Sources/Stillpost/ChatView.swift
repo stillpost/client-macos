@@ -62,6 +62,7 @@ struct MainView: View {
             }
         }
         .task { await liveLoop() }
+        .task { await poolLoop() }
         .task { await profileSweepLoop() }
     }
 
@@ -93,6 +94,18 @@ struct MainView: View {
     private func liveLoop() async {
         _ = try? await model.fetchOnce()
         model.startStream()
+    }
+
+    /// The prekey pool is inventory drained by every lookup of this
+    /// address (§13) — by our own sends and sweeps as much as by anyone
+    /// else's. The refill check must not depend on mail arriving: one
+    /// fetch every five seconds keeps prekeys_left fresh, and the pool
+    /// tops back up the moment it runs low.
+    private func poolLoop() async {
+        while !Task.isCancelled {
+            _ = try? await model.fetchOnce()
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+        }
     }
 
     /// Profiles converge slowly (§31.7): one sweep shortly after launch

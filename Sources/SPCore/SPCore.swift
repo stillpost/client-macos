@@ -36,6 +36,12 @@ public enum Core {
     public static var abiVersion: UInt32 { _abiVersion() }
     public static var version: String { String(cString: _version()) }
 
+    /// One call at a time: the core is a single C library and the app
+    /// drives it from concurrent tasks (stream, sweeps, sends). Calls
+    /// cost microseconds to milliseconds, so a gate here costs nothing
+    /// and makes a whole class of corrupted output impossible.
+    private static let gate = NSLock()
+
     /// Dispatch for methods whose result is an object.
     public static func callObject(_ method: String, _ args: [String: Any] = [:]) throws -> [String: Any] {
         let result = try call(method, args)
@@ -53,6 +59,8 @@ public enum Core {
         }
         let argsJSON = (try? JSONSerialization.data(withJSONObject: args))
             .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        gate.lock()
+        defer { gate.unlock() }
         var outBin: UnsafeMutablePointer<UInt8>? = nil
         var outLen = 0
         let rc = try method.withCString { m in
@@ -85,6 +93,8 @@ public enum Core {
         }
         let argsJSON = (try? JSONSerialization.data(withJSONObject: args))
             .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        gate.lock()
+        defer { gate.unlock() }
         return try method.withCString { m in
             try argsJSON.withCString { a in
                 var out: UnsafeMutablePointer<CChar>? = nil
