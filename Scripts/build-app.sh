@@ -8,6 +8,10 @@ echo "== core (cargo, release) =="
 cargo build --release --manifest-path ../protocol/Cargo.toml
 cp ../protocol/target/release/libstillpost_core.a Sources/SPCore/libstillpost_core.a
 
+echo "== client-core (cargo, release) =="
+cargo build --release --manifest-path ../client-core/Cargo.toml
+cp ../client-core/target/release/libspt_client_core.a Sources/SPCore/libspt_client_core.a
+
 echo "== app (swift build, release) =="
 swift build -c release 2>&1 | tail -1
 

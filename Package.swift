@@ -18,6 +18,7 @@ let package = Package(
                 // compilation, so the .a ships there and only links here.
                 .unsafeFlags(["-L", "Sources/SPCore"]),
                 .linkedLibrary("stillpost_core"),
+                .linkedLibrary("spt_client_core"),
             ]
         ),
     ]

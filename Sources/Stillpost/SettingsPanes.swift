@@ -14,28 +14,30 @@ struct QRCodeView: View {
     let text: String
     var size: CGFloat = 180
     var body: some View {
-        ZStack {
-            Image(nsImage: QRCodeView.image(for: text) ?? NSImage())
+        // One image from the shared client core: the QR at level H with
+        // the Stillpost mark riding the quiet centre, modules knocked
+        // out under the mark's card. Nothing is overlaid in SwiftUI.
+        if let data = Core.qrPng(payload: text, size: 480),
+           let img = NSImage(data: data) {
+            Image(nsImage: img)
+                .interpolation(.high)
+                .resizable()
+                .scaledToFit()
+                .frame(width: size, height: size)
+                .accessibilityLabel("QR code")
+        } else {
+            // No core renderer: the plain code, still scannable.
+            Image(nsImage: QRCodeView.legacyImage(for: text) ?? NSImage())
                 .interpolation(.none)
                 .resizable()
                 .scaledToFit()
                 .frame(width: size, height: size)
-            if let mark = NSImage(named: "stillpost-mark") ?? QRCodeView.markImage() {
-                // The brand mark uses the quiet center: kept under ~20%
-                // of the code so error correction (level M) still reads it.
-                Image(nsImage: mark)
-                    .interpolation(.high)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: size * 0.2, height: size * 0.2)
-                    .background(RoundedRectangle(cornerRadius: size * 0.05).fill(Color.white))
-                    .padding(size * 0.015)
-            }
+                .accessibilityLabel("QR code")
         }
-        .accessibilityLabel("QR code")
     }
 
-    static func image(for text: String) -> NSImage? {
+    /// The bare CoreImage code, kept only as the fallback path.
+    static func legacyImage(for text: String) -> NSImage? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(text.utf8)
         filter.correctionLevel = "M"
@@ -44,12 +46,6 @@ struct QRCodeView: View {
         let scaled = output.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         guard let cg = CIContext().createCGImage(scaled, from: scaled.extent) else { return nil }
         return NSImage(cgImage: cg, size: NSSize(width: scaled.extent.width, height: scaled.extent.height))
-    }
-
-    /// The bundled mark, by resource path when the asset catalog misses.
-    static func markImage() -> NSImage? {
-        guard let p = Bundle.main.path(forResource: "stillpost-mark", ofType: "png") else { return nil }
-        return NSImage(contentsOfFile: p)
     }
 }
 

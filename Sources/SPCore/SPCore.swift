@@ -33,6 +33,28 @@ public enum Core {
     @_silgen_name("sp_string_free")
     private static func _stringFree(_ s: UnsafeMutablePointer<CChar>!)
 
+    // The client core (client-core/src/ffi.rs): brand-stamped QR codes.
+    @_silgen_name("sptc_qr_png")
+    private static func _qrPng(_ payload: UnsafePointer<CChar>!, _ size: UInt32) -> OpaquePointer!
+    @_silgen_name("sptc_qr_svg")
+    private static func _qrSvg(_ payload: UnsafePointer<CChar>!) -> OpaquePointer!
+    @_silgen_name("sptc_free_buf")
+    private static func _freeBuf(_ buf: OpaquePointer!) -> Void
+
+    /// A QR code with the Stillpost mark riding the quiet centre, as PNG
+    /// bytes (level H error correction; the mark's card knocks its
+    /// modules out). The renderer lives in the shared client core.
+    public static func qrPng(payload: String, size: UInt32 = 480) -> Data? {
+        guard let buf = _qrPng(payload, size) else { return nil }
+        defer { _freeBuf(buf) }
+        // struct SptcBuf { data: *mut u8; len: usize }
+        let p = UnsafeRawPointer(buf)
+        let dataPtr = p.load(as: UnsafeMutablePointer<UInt8>.self)
+        let len = p.load(fromByteOffset: MemoryLayout<UnsafeMutablePointer<UInt8>>.stride, as: Int.self)
+        guard len > 0 else { return nil }
+        return Data(bytes: dataPtr, count: len)
+    }
+
     public static var abiVersion: UInt32 { _abiVersion() }
     public static var version: String { String(cString: _version()) }
 

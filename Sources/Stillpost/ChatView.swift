@@ -17,28 +17,42 @@ struct MainView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            NavRail(model: model, theme: theme, tab: Binding(get: { model.railTab }, set: { model.railTab = $0 }))
+            if chatListCollapsed {
+                // Collapsed: the nav rail goes with the chat list - one
+                // clean edge, the conversation takes the window. A slim
+                // strip holds the expand control at the top, level with
+                // the header row, and the whole strip opens everything.
+                Button {
+                    withAnimation(.easeOut(duration: 0.15)) { chatListCollapsed = false }
+                } label: {
+                    VStack(spacing: 0) {
+                        Image(systemName: "sidebar.leading")
+                            .font(.system(size: 13))
+                            .foregroundColor(theme.secondary)
+                            .frame(width: 26, height: 40)
+                            .padding(.top, 8)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(width: 26)
+                    .background(theme.rail)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { h in
+                    if h { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                }
+                .help("Show the chat list")
+                .accessibilityLabel("Show chat list")
+            } else {
+                NavRail(model: model, theme: theme, tab: Binding(get: { model.railTab }, set: { model.railTab = $0 }))
+            }
             if model.railTab == 2 {
                 // Settings takes the whole window - a focused place, like
                 // the mobile client's settings screen.
                 SettingsSurface(model: model, theme: theme)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                if chatListCollapsed {
-                    // Collapsed: a slim strip that opens the list again.
-                    Button {
-                        withAnimation(.easeOut(duration: 0.15)) { chatListCollapsed = false }
-                    } label: {
-                        Image(systemName: "sidebar.leading")
-                            .font(.system(size: 13))
-                            .foregroundColor(theme.secondary)
-                            .frame(width: 26, height: 40)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("Show the chat list")
-                    .accessibilityLabel("Show chat list")
-                } else {
+                if !chatListCollapsed {
                     ChatListPane(model: model, theme: theme, selected: Binding(
                         get: { model.selectedConversation },
                         set: { model.selectedConversation = $0 }),
