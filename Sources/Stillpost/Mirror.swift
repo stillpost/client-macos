@@ -14,6 +14,7 @@ struct MirrorMessage: Codable {
     var sender: String?
     var text: String?
     var at: Int?
+    var replyTo: String?
 }
 
 struct MirrorItem: Codable {
@@ -103,7 +104,8 @@ extension AppModel {
                               from: message.from == "me" ? "me" : "them",
                               sender: message.from == "me" ? nil : message.from,
                               text: message.text,
-                              at: message.at)
+                              at: message.at,
+                              replyTo: message.replyTo)
         Task {
             await mirror(MirrorPayload(kind: "msg", conv: contact.accountId, root: contact.rootSpki,
                                        username: contact.username, message: m))
@@ -193,10 +195,14 @@ extension AppModel {
         var conv = vault.conversations[address] ?? Conversation(id: address, relayId: relay.id, contactId: address)
         if conv.messages.contains(where: { $0.id == m.id }) { return }
         let from = m.from == "me" ? "me" : item.conv
-        let msg = Message(id: m.id, from: from, text: m.text ?? "", at: m.at ?? Int(Date().timeIntervalSince1970), state: "received")
+        var msg = Message(id: m.id, from: from, text: m.text ?? "", at: m.at ?? Int(Date().timeIntervalSince1970), state: "received")
+        if let quote = m.replyTo { msg.replyTo = quote }
         conv.messages.append(msg)
         conv.messages.sort { $0.at < $1.at }
         conv.updatedAt = max(conv.updatedAt, msg.at)
+        if from != "me", selectedConversation != address {
+            conv.unread = (conv.unread ?? 0) + 1
+        }
         vault.conversations[address] = conv
     }
 }

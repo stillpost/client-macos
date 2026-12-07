@@ -380,6 +380,15 @@ struct ChatRow: View {
                 Text(Self.time(conv.updatedAt))
                     .font(.system(size: 11))
                     .foregroundColor(theme.secondary)
+                if (conv.unread ?? 0) > 0 {
+                    Text("\(conv.unread ?? 0)")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(theme.accent))
+                        .accessibilityLabel("\(conv.unread ?? 0) unread letters")
+                }
             }
         }
         .padding(.horizontal, 12)

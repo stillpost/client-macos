@@ -143,6 +143,8 @@ final class AppModel {
         }
         vault.save()
         selectedConversation = address
+        vault.conversations[address]?.unread = nil
+        vault.save()
     }
 
     func lookup(_ address: String) async throws -> [String: Any] {
@@ -166,9 +168,20 @@ final class AppModel {
         }
     }
 
+    /// Clears the unread count when a conversation is opened (the shell
+    /// calls this on selection; openConversation does the same for the
+    /// programmatic path).
+    func clearUnread(address: String) {
+        guard var conv = vault.conversations[address], (conv.unread ?? 0) > 0 else { return }
+        conv.unread = nil
+        vault.conversations[address] = conv
+        vault.save()
+    }
+
     /// Sends a text letter: look up, verify the account, seal to every
     /// ready device, submit. One letter, one ID across all seals.
-    func send(to address: String, _ text: String, attachment: Attachment.Ref? = nil) async {
+    /// `replyTo`: the message id this letter quotes (§ replies).
+    func send(to address: String, _ text: String, attachment: Attachment.Ref? = nil, replyTo: String? = nil) async {
         guard let relay = relay, let id = identity, let contact = vault.contacts[address] else { return }
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty || attachment != nil else { return }
@@ -240,7 +253,7 @@ final class AppModel {
                         "message_id": realId,
                     ]) } catch let e { lastSendError = "seal: \(e)"; throw e }
                 } else {
-                do { sealed = try Core.callObject("seal_text", [
+                var textArgs: [String: Any] = [
                     "identity": JSONValue.of(id),
                     "to": [
                         "account_id": b["account_id"] as? String ?? "",
@@ -252,7 +265,9 @@ final class AppModel {
                     "now": Int(Date().timeIntervalSince1970),
                     "ttl": MESSAGE_TTL,
                     "message_id": realId,
-                ])
+                ]
+                if let quote = replyTo { textArgs["reply_to"] = quote }
+                do { sealed = try Core.callObject("seal_text", textArgs)
                 } catch let e { lastSendError = "seal: \(e)"; throw e }
                 }
                 if let e = sealed["envelope"] as? String { envelopes.append(e) }
@@ -342,6 +357,211 @@ final class AppModel {
         }
         vault.conversations[contactAddress] = conv
         vault.save()
+    }
+
+    // MARK: Revisions (§ signals): edits (CT 8), retractions (CT 9),
+    // reactions (CT 10). Durable letters sealed to the peer's devices and
+    // this account's other devices, so every screen converges. A
+    // redelivered copy applies to nothing.
+
+    /// One deterministic CBOR item header, exactly the web's hand-rolled
+    /// bytes: <24 inline, 0x58/0x78 one-byte length, 0x79 two-byte.
+    static func cborHeader(major: UInt8, length: Int) -> [UInt8] {
+        let m = major << 5
+        if length < 24 { return [m | UInt8(length)] }
+        if length <= 0xff { return [m | 24, UInt8(length)] }
+        return [m | 25, UInt8(length >> 8), UInt8(length & 0xff)]
+    }
+
+    /// Reads one CBOR text item: (string, next offset). Accepts the four
+    /// definite forms the clients emit.
+    static func cborText(_ raw: Data, at o: Int) -> (String, Int)? {
+        guard o < raw.count, raw[o] >> 5 == 3 else { return nil }
+        let info = Int(raw[o] & 0x1f)
+        var len = -1
+        var start = o + 1
+        if info < 24 { len = info }
+        else if info == 24, o + 1 < raw.count, raw[o + 1] < 24 { len = Int(raw[o + 1]); start = o + 2 }
+        else if info == 25, o + 2 < raw.count { len = (Int(raw[o + 1]) << 8) | Int(raw[o + 2]); start = o + 3 }
+        else if info == 26, o + 4 < raw.count {
+            len = (Int(raw[o + 1]) << 24) | (Int(raw[o + 2]) << 16) | (Int(raw[o + 3]) << 8) | Int(raw[o + 4])
+            start = o + 5
+        }
+        guard len >= 0, start + len <= raw.count else { return nil }
+        return (String(decoding: raw[start..<start + len], as: UTF8.self), start + len)
+    }
+
+    /// Seals one revision letter to everyone the original reached: the
+    /// peer's devices (fresh prekeys only) plus this account's siblings.
+    private func revision(to contactAddress: String, contentType: Int, bodyHex: String) async {
+        guard let relay = relay, let id = identity, let contact = vault.contacts[contactAddress] else { return }
+        do {
+            let b = try await lookup(contactAddress)
+            guard b["account_id"] as? String == contact.accountId else { return }
+            let convId = (try Core.call("conversation_id", ["a": id.account_id, "b": contact.accountId])) as? String ?? ""
+            var targets: [[String: String]] = []
+            for d in (b["devices"] as? [[String: Any]]) ?? [] {
+                guard let pk = d["prekey_spki"] as? String, !pk.isEmpty,
+                      (try? Core.callObject("fingerprint", ["spki": pk])) != nil else { continue }
+                targets.append(["account_id": b["account_id"] as? String ?? "", "device_id": d["device_id"] as? String ?? "", "prekey_spki": pk, "server_id": relay.id])
+            }
+            for s in try await siblingDevices() where (try? Core.callObject("fingerprint", ["spki": s.prekey_spki])) != nil {
+                targets.append(["account_id": id.account_id, "device_id": s.device_id, "prekey_spki": s.prekey_spki, "server_id": relay.id])
+            }
+            var envelopes: [String] = []
+            for to in targets {
+                let sealed = try Core.callObject("seal_extension", [
+                    "identity": JSONValue.of(id),
+                    "to": to,
+                    "content_type": contentType,
+                    "conversation_id": convId,
+                    "body": bodyHex,
+                    "now": Int(Date().timeIntervalSince1970),
+                    "ttl": MESSAGE_TTL,
+                ])
+                if let e = sealed["envelope"] as? String { envelopes.append(e) }
+            }
+            guard !envelopes.isEmpty else { return }
+            _ = try await RelayTransport.control(id, relay.info, relay.url, Op.send, ["envelopes": envelopes])
+        } catch {
+            // Advisory: the next revision or a sibling sync converges
+            // state; a missed revision dies with the letter's expiry.
+        }
+    }
+
+    /// Edits a sent letter: new text to everyone it reached, author-only
+    /// by construction — the receiver checks the editor against the
+    /// letter. Deterministic CBOR: {0: bstr(16) id, 1: text}.
+    func sendEdit(address: String, messageId: String, text: String) async {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let conv = vault.conversations[address],
+              let i = conv.messages.firstIndex(where: { $0.id == messageId }),
+              conv.messages[i].from == "me", conv.messages[i].retracted != true,
+              !body.isEmpty else { return }
+        let idBytes = Self.bytes(messageId) ?? Data()
+        var raw = Data([0xa2, 0x00, 0x58, UInt8(idBytes.count)])
+        raw.append(idBytes)
+        raw.append(0x01)
+        let t = Array(body.utf8)
+        raw.append(contentsOf: Self.cborHeader(major: 3, length: t.count))
+        raw.append(contentsOf: t)
+        mark(address, id: messageId) { m in
+            m.text = body
+            m.editedAt = Int(Date().timeIntervalSince1970)
+        }
+        await revision(to: address, contentType: 8, bodyHex: Self.hex(raw))
+    }
+
+    /// Withdraws a sent letter everywhere it was delivered: {0: bstr id}.
+    func sendRetract(address: String, messageId: String) async {
+        guard let conv = vault.conversations[address],
+              let i = conv.messages.firstIndex(where: { $0.id == messageId }),
+              conv.messages[i].from == "me", conv.messages[i].retracted != true else { return }
+        let fileId = conv.messages[i].attachment?.manifest["file_id"] as? String
+        let idBytes = Self.bytes(messageId) ?? Data()
+        var raw = Data([0xa1, 0x00, 0x58, UInt8(idBytes.count)])
+        raw.append(idBytes)
+        mark(address, id: messageId) { m in
+            m.retracted = true
+            m.text = ""
+            m.attachment = nil
+        }
+        // A withdrawn attachment is dead weight on this device too.
+        if let fileId { Attachment.deleteFile(fileId) }
+        await revision(to: address, contentType: 9, bodyHex: Self.hex(raw))
+    }
+
+    /// Toggles this account's reaction on a letter and tells everyone the
+    /// letter reached. Deterministic CBOR:
+    /// {0: bstr(16) id, 1: text emoji, 2: uint op (1 add, 2 remove)}.
+    func toggleReaction(address: String, messageId: String, emoji: String) async {
+        guard let id = identity, let conv = vault.conversations[address],
+              let i = conv.messages.firstIndex(where: { $0.id == messageId }),
+              conv.messages[i].retracted != true else { return }
+        let me = id.account_id
+        let op: UInt8 = (conv.messages[i].reactions?[emoji]?.contains(me) ?? false) ? 2 : 1
+        mark(address, id: messageId) { m in
+            if m.reactions == nil { m.reactions = [:] }
+            var list = m.reactions?[emoji] ?? []
+            list.removeAll { $0 == me }
+            if op == 1 { list.append(me) }
+            if list.isEmpty { m.reactions?[emoji] = nil } else { m.reactions?[emoji] = list }
+        }
+        let idBytes = Self.bytes(messageId) ?? Data()
+        var raw = Data([0xa2, 0x00, 0x58, UInt8(idBytes.count)])
+        raw.append(idBytes)
+        raw.append(0x01)
+        let e = Array(emoji.utf8)
+        raw.append(contentsOf: Self.cborHeader(major: 3, length: e.count))
+        raw.append(contentsOf: e)
+        raw.append(0x02)
+        raw.append(op)
+        await revision(to: address, contentType: 10, bodyHex: Self.hex(raw))
+    }
+
+    /// Applies a peer's (or a sibling device's) edit or retraction. The
+    /// revision body names no conversation: the target id is globally
+    /// unique. The editor must be the letter's author — mine may only be
+    /// revised by my own account, theirs by theirs.
+    func applyRevision(senderAccount: String, contentType: Int, bodyHex: String) {
+        guard let raw = Self.bytes(bodyHex), raw.count >= 8,
+              raw[0] == 0xa1 || raw[0] == 0xa2, raw[1] == 0x00, raw[2] == 0x58 else { return }
+        let n = Int(raw[3])
+        guard n > 0, 4 + n <= raw.count else { return }
+        let targetId = Self.hex(raw[4..<4 + n])
+        var o = 4 + n
+        guard let mine = identity?.account_id else { return }
+        for (addr, var conv) in vault.conversations {
+            guard let i = conv.messages.firstIndex(where: { $0.id == targetId }) else { continue }
+            if (conv.messages[i].from == "me") != (senderAccount == mine) { return } // not the author
+            if contentType == 9 {
+                conv.messages[i].retracted = true
+                conv.messages[i].text = ""
+            } else {
+                guard raw[o] == 0x01, o + 1 < raw.count else { return } // key 1: text
+                guard let (text, _) = Self.cborText(raw, at: o + 1) else { return }
+                conv.messages[i].text = text
+                conv.messages[i].editedAt = Int(Date().timeIntervalSince1970)
+            }
+            vault.conversations[addr] = conv
+            vault.save()
+            return
+        }
+    }
+
+    /// Applies a peer's reaction. The removal path is self-authorising:
+    /// it only ever removes entries naming the sender.
+    func applyReaction(senderAccount: String, bodyHex: String) {
+        guard let raw = Self.bytes(bodyHex), raw.count >= 8,
+              raw[0] == 0xa2, raw[1] == 0x00, raw[2] == 0x58 else { return }
+        let n = Int(raw[3])
+        guard n > 0, 4 + n <= raw.count else { return }
+        let targetId = Self.hex(raw[4..<4 + n])
+        var o = 4 + n
+        guard raw[o] == 0x01, o + 1 < raw.count, let (emoji, next) = Self.cborText(raw, at: o + 1) else { return }
+        o = next
+        guard o < raw.count, raw[o] == 0x02, o + 1 < raw.count, raw[o + 1] == 1 || raw[o + 1] == 2 else { return }
+        let op = raw[o + 1]
+        for (addr, var conv) in vault.conversations {
+            guard let i = conv.messages.firstIndex(where: { $0.id == targetId }), conv.messages[i].retracted != true else { continue }
+            if conv.messages[i].reactions == nil { conv.messages[i].reactions = [:] }
+            var list = conv.messages[i].reactions?[emoji] ?? []
+            list.removeAll { $0 == senderAccount }
+            if op == 1 { list.append(senderAccount) }
+            if list.isEmpty { conv.messages[i].reactions?[emoji] = nil } else { conv.messages[i].reactions?[emoji] = list }
+            vault.conversations[addr] = conv
+            vault.save()
+            return
+        }
+    }
+
+    /// Copies a letter into another conversation and sends it fresh.
+    /// Attachments ride along when this device still holds the chunks.
+    func forwardMessage(fromConvId: String, messageId: String, toConvId: String) async {
+        guard fromConvId != toConvId,
+              let m = vault.conversations[fromConvId]?.messages.first(where: { $0.id == messageId }),
+              m.retracted != true else { return }
+        await send(to: toConvId, m.text, attachment: m.attachment)
     }
 
     /// Retries a failed letter with its original text and attachment
@@ -447,6 +667,18 @@ final class AppModel {
                     if let mid = msg["message_id"] as? String { acks.append(mid) }
                     continue
                 }
+                // Revisions (edit 8, retract 9) and reactions (10) are
+                // addressed by target id, not conversation: apply and ack.
+                if contentType == 8 || contentType == 9 {
+                    applyRevision(senderAccount: senderAccount, contentType: contentType, bodyHex: msg["body"] as? String ?? "")
+                    if let mid = msg["message_id"] as? String { acks.append(mid) }
+                    continue
+                }
+                if contentType == 10 {
+                    applyReaction(senderAccount: senderAccount, bodyHex: msg["body"] as? String ?? "")
+                    if let mid = msg["message_id"] as? String { acks.append(mid) }
+                    continue
+                }
                 if ![1, 2].contains(contentType) {
                     if let mid = msg["message_id"] as? String { acks.append(mid) }
                     continue
@@ -475,8 +707,12 @@ final class AppModel {
                     var received = Message(id: messageId, from: senderAccount, text: text,
                                            at: msg["created_at"] as? Int ?? Int(Date().timeIntervalSince1970), state: "delivered")
                     received.attachment = remote
+                    if let quote = msg["reply_to"] as? String { received.replyTo = quote }
                     conv.messages.append(received)
                     conv.updatedAt = conv.messages.last!.at
+                    // Unread: a letter that arrived while this conversation
+                    // was not open (§ like the web's hidden-tab rule).
+                    if selectedConversation != address { conv.unread = (conv.unread ?? 0) + 1 }
                 }
                 vault.conversations[address] = conv
                 if let stored = conv.messages.last { mirrorMessage(conv: conv, message: stored) }

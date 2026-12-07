@@ -129,6 +129,68 @@ enum Smoke {
                 try await Task.sleep(nanoseconds: 500_000_000)
             }
             check("B saw the read receipt", readTick)
+
+            // Revisions and replies (§ signals): quote, reaction, edit,
+            // withdrawal — each travels as its own letter and converges.
+            let probe = a.vault.conversations[addrB]?.messages.last { $0.text == "receipt probe" }
+            await a.send(to: addrB, "answering you", replyTo: probe?.id)
+            var quoted: Message? = nil
+            for _ in 0..<10 {
+                _ = try? await b.fetchOnce()
+                quoted = b.vault.conversations[addrA]?.messages.last { $0.text == "answering you" }
+                if quoted != nil { break }
+                try await Task.sleep(nanoseconds: 500_000_000)
+            }
+            check("B saw the reply quote", quoted?.replyTo == probe?.id)
+
+            if let target = quoted {
+                await b.toggleReaction(address: addrA, messageId: target.id, emoji: "👍")
+                var reacted = false
+                for _ in 0..<10 {
+                    _ = try? await a.fetchOnce()
+                    reacted = a.vault.conversations[addrB]?.messages.first { $0.id == target.id }?.reactions?["👍"]?.contains(b.identity!.account_id) == true
+                    if reacted { break }
+                    try await Task.sleep(nanoseconds: 500_000_000)
+                }
+                check("A saw B's reaction", reacted)
+
+                await a.sendEdit(address: addrB, messageId: target.id, text: "answering you, edited")
+                var edited = false
+                for _ in 0..<10 {
+                    _ = try? await b.fetchOnce()
+                    edited = b.vault.conversations[addrA]?.messages.first { $0.id == target.id }?.text == "answering you, edited"
+                    if edited { break }
+                    try await Task.sleep(nanoseconds: 500_000_000)
+                }
+                check("B saw the edit", edited)
+            }
+
+            if let withdraw = b.vault.conversations[addrA]?.messages.last(where: { $0.text == "receipt probe" }) {
+                await b.sendRetract(address: addrA, messageId: withdraw.id)
+                var gone = false
+                for _ in 0..<10 {
+                    _ = try? await a.fetchOnce()
+                    gone = a.vault.conversations[addrB]?.messages.first { $0.id == withdraw.id }?.retracted == true
+                    if gone { break }
+                    try await Task.sleep(nanoseconds: 500_000_000)
+                }
+                check("A saw the withdrawal", gone)
+            }
+
+            // Unread counts: a letter arriving while the conversation is
+            // not open raises the count; opening it clears it.
+            a.selectedConversation = nil
+            await b.send(to: addrA, "while you were away")
+            var unread = 0
+            for _ in 0..<10 {
+                _ = try? await a.fetchOnce()
+                unread = a.vault.conversations[addrB]?.unread ?? 0
+                if unread > 0 { break }
+                try await Task.sleep(nanoseconds: 500_000_000)
+            }
+            check("A counted the unread letter", unread == 1)
+            a.clearUnread(address: addrB)
+            check("opening clears the count", (a.vault.conversations[addrB]?.unread ?? 0) == 0)
         } catch {
             print("smoke failed: \(error.localizedDescription)")
             return 1

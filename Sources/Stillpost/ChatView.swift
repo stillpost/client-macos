@@ -64,10 +64,22 @@ struct ChatView: View {
     @State private var draft = ""
     @State private var showVerify = false
     @State private var showStickers = false
+    /// The letter being replied to (quote uses the next send).
+    @State private var reply: Message?
+    /// The letter being edited; its text seeds the draft.
+    @State private var editing: Message?
+    /// The letter queued for the forward sheet.
+    @State private var forwardId: String?
+    /// Select mode: tap letters to gather them, then copy or delete.
+    @State private var selecting = false
+    @State private var selectedIds: Set<String> = []
     /// Only a window of the newest letters renders; older ones load on
     /// demand, like the web's PAGE window (§ history pagination).
     @State private var shownCount = 60
     private let page = 60
+
+    /// The same five picks the web offers (§ reactions).
+    static let picks = ["👍", "❤️", "😂", "😮", "😢"]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -92,23 +104,15 @@ struct ChatView: View {
                         ForEach(Array(groupedByDay(shown)), id: \.key) { day, messages in
                             DayChip(day: day, theme: theme)
                             ForEach(messages) { m in
-                                Bubble(model: model, m: m, theme: theme).id(m.id)
-                                    .contextMenu {
-                                        Button("Copy text") {
-                                            NSPasteboard.general.clearContents()
-                                            NSPasteboard.general.setString(m.text, forType: .string)
-                                        }
-                                        if m.state == "failed" {
-                                            Button("Retry send") {
-                                                Task { await model.retrySend(address: conv.id, messageId: m.id) }
-                                            }
-                                        }
-                                        Divider()
-                                        Button("Delete for me", role: .destructive) {
-                                            model.deleteMessageLocally(convId: conv.id, messageId: m.id)
+                                Bubble(model: model, conv: conv, m: m, theme: theme, highlighted: selectedIds.contains(m.id))
+                                    .id(m.id)
+                                    .onTapGesture {
+                                        if selecting {
+                                            if selectedIds.contains(m.id) { selectedIds.remove(m.id) } else { selectedIds.insert(m.id) }
                                         }
                                     }
-                                }
+                                    .contextMenu { bubbleMenu(m) }
+                            }
                         }
                     }
                     .padding(.horizontal, 16)
@@ -119,6 +123,7 @@ struct ChatView: View {
                 }
                 .onAppear {
                     if let last = conv.messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
+                    model.clearUnread(address: conv.id)
                     Task { await model.sendReadReceipt(convId: conv.id) }
                 }
                 .onChange(of: conv.messages.count) { _, _ in
@@ -130,9 +135,54 @@ struct ChatView: View {
         .sheet(isPresented: $showVerify) {
             VerifySheet(model: model, contactId: conv.contactId, theme: theme)
         }
+        .sheet(isPresented: Binding(get: { forwardId != nil }, set: { if !$0 { forwardId = nil } })) {
+            if let fid = forwardId {
+                ForwardSheet(model: model, fromConvId: conv.id, messageId: fid, theme: theme)
+            }
+        }
     }
 
     private var header: some View {
+        Group {
+            if selecting {
+                HStack(spacing: 10) {
+                    Button {
+                        selecting = false
+                        selectedIds = []
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(theme.text)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Cancel selection")
+                    Text("\(selectedIds.count) selected")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(theme.text)
+                    Spacer()
+                    Button("Copy") {
+                        let texts = conv.messages.filter { selectedIds.contains($0.id) }.map { $0.text }
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(texts.joined(separator: "\n"), forType: .string)
+                    }
+                    .disabled(selectedIds.isEmpty)
+                    Button("Delete for me", role: .destructive) {
+                        for id in selectedIds { model.deleteMessageLocally(convId: conv.id, messageId: id) }
+                        selecting = false
+                        selectedIds = []
+                    }
+                    .disabled(selectedIds.isEmpty)
+                }
+            } else {
+                normalHeader
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(theme.header)
+    }
+
+    private var normalHeader: some View {
         HStack(spacing: 10) {
             AvatarBadge(name: model.vault.contacts[conv.contactId]?.displayName ?? model.vault.contacts[conv.contactId]?.username ?? conv.contactId, theme: theme,
                         imageData: model.vault.contacts[conv.contactId]?.avatarData,
@@ -165,9 +215,6 @@ struct ChatView: View {
             .help("Compare safety codes")
             Image(systemName: "lock.fill").font(.system(size: 12)).foregroundColor(theme.secondary)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(theme.header)
     }
 
     private func groupedByDay(_ source: [Message]) -> [(key: String, messages: [Message])] {
@@ -182,7 +229,41 @@ struct ChatView: View {
     }
 
     private var composer: some View {
-        HStack(spacing: 10) {
+        VStack(spacing: 6) {
+            // The quote/edition strip: what the next send answers or rewrites.
+            if let m = editing ?? reply {
+                HStack(spacing: 8) {
+                    Image(systemName: editing != nil ? "pencil" : "arrowshape.turn.up.left.fill")
+                        .font(.system(size: 11))
+                        .foregroundColor(theme.accent)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(editing != nil ? "Editing" : "Replying to \(m.from == "me" ? "yourself" : (model.vault.contacts[conv.contactId]?.displayName ?? model.vault.contacts[conv.contactId]?.username ?? conv.contactId))")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(theme.accent)
+                        Text(m.retracted == true ? "Letter withdrawn" : (m.text.isEmpty ? "📎 Attachment" : m.text))
+                            .font(.system(size: 11))
+                            .foregroundColor(theme.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button {
+                        if editing != nil { draft = "" }
+                        editing = nil
+                        reply = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(theme.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Cancel")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(theme.field)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+            HStack(spacing: 10) {
             Button(action: {}) {
                 Image(systemName: "face.dashed")
                     .font(.system(size: 14))
@@ -222,16 +303,75 @@ struct ChatView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("send")
             .accessibilityLabel("Send")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(theme.chatBg)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
         .background(theme.chatBg)
     }
 
     private func send() {
         let text = draft
         draft = ""
-        Task { await model.send(to: conv.id, text) }
+        if let m = editing {
+            editing = nil
+            reply = nil
+            Task { await model.sendEdit(address: conv.id, messageId: m.id, text: text) }
+        } else {
+            let quote = reply?.id
+            reply = nil
+            Task { await model.send(to: conv.id, text, replyTo: quote) }
+        }
+    }
+
+    /// The letter context menu: reactions, reply, forward, then the
+    /// author's edit/withdraw, then the local actions — the web's menu,
+    /// reordered for the Mac (§ same verbs).
+    @ViewBuilder
+    private func bubbleMenu(_ m: Message) -> some View {
+        let me = model.identity?.account_id ?? ""
+        if m.retracted != true {
+            ForEach(Self.picks, id: \.self) { emoji in
+                Button {
+                    Task { await model.toggleReaction(address: conv.id, messageId: m.id, emoji: emoji) }
+                } label: {
+                    Label(emoji, systemImage: (m.reactions?[emoji]?.contains(me)) == true ? "checkmark" : "circle")
+                }
+            }
+            Divider()
+            Button("Reply") { reply = m }
+            Button("Forward…") { forwardId = m.id }
+            if m.from == "me" && m.attachment == nil {
+                Button("Edit") {
+                    editing = m
+                    draft = m.text
+                }
+            }
+            if m.from == "me" {
+                Button("Withdraw letter", role: .destructive) {
+                    Task { await model.sendRetract(address: conv.id, messageId: m.id) }
+                }
+            }
+            Divider()
+        }
+        Button("Copy text") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(m.text, forType: .string)
+        }
+        if m.state == "failed" {
+            Button("Retry send") {
+                Task { await model.retrySend(address: conv.id, messageId: m.id) }
+            }
+        }
+        Button("Select letters") {
+            selecting = true
+            selectedIds = [m.id]
+        }
+        Divider()
+        Button("Delete for me", role: .destructive) {
+            model.deleteMessageLocally(convId: conv.id, messageId: m.id)
+        }
     }
 
     /// Picks files and sends each as an attachment letter (§14): the
@@ -297,63 +437,121 @@ struct DayChip: View {
 
 struct Bubble: View {
     let model: AppModel
+    let conv: Conversation
     let m: Message
     let theme: Theme
+    /// Select mode: this letter is among the gathered ones.
+    let highlighted: Bool
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         HStack {
             if m.from == "me" { Spacer(minLength: 70) }
-            VStack(alignment: m.from == "me" ? .trailing : .leading, spacing: 2) {
-                if let att = m.attachment {
-                    AttachmentBubble(model: model, m: m, att: att, theme: theme)
-                } else if m.text.contains("`") || m.text.contains("*") || m.text.contains("[") || m.text.contains(">") {
-                    MarkdownText(text: m.text, theme: theme, size: 13.5)
-                        .foregroundColor(m.from == "me" ? theme.ownText : theme.text)
-                        .textSelection(.enabled)
-                } else {
-                    Text(m.text)
-                        .font(.system(size: 13.5))
-                        .foregroundColor(m.from == "me" ? theme.ownText : theme.text)
-                        .textSelection(.enabled)
-                }
-                HStack(spacing: 3) {
-                    Text(Self.clock(m.at))
-                        .font(.system(size: 9.5))
-                        .foregroundColor(m.from == "me" ? theme.ownText.opacity(0.6) : theme.secondary)
-                    if m.from == "me" {
-                        if m.state == "sent" {
-                            Image(systemName: m.readAt != nil ? "checkmark.circle.fill" : "checkmark")
-                                .font(.system(size: 8.5, weight: .semibold))
-                                .foregroundColor(m.readAt != nil ? theme.accent : theme.secondary)
-                                .help(m.readAt != nil ? "Read" : "Sent")
-                        } else {
-                            Image(systemName: m.state == "failed" ? "exclamationmark.circle" : "clock")
-                                .font(.system(size: 8.5, weight: .semibold))
-                                .foregroundColor(m.state == "failed" ? .red : theme.ownText.opacity(0.6))
-                                .help(m.state == "failed" ? (m.error ?? "Failed to send") : "Sending…")
+            VStack(alignment: m.from == "me" ? .trailing : .leading, spacing: 3) {
+                bubbleCore
+                // Reactions sit outside the bubble's fill, like the web's
+                // chips under the letter.
+                if let rx = m.reactions, !rx.isEmpty, m.retracted != true {
+                    HStack(spacing: 4) {
+                        ForEach(rx.sorted(by: { $0.key < $1.key }), id: \.key) { emoji, who in
+                            Text(who.count > 1 ? "\(emoji) \(who.count)" : emoji)
+                                .font(.system(size: 11))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(who.contains(model.identity?.account_id ?? "") ? theme.accent.opacity(0.28) : theme.incoming))
+                                .overlay(Capsule().strokeBorder(who.contains(model.identity?.account_id ?? "") ? theme.accent.opacity(0.5) : .clear))
                         }
                     }
                 }
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(bubbleFill)
-            .clipShape(BubbleShape(mine: m.from == "me"))
-            .overlay(alignment: m.from == "me" ? .bottomTrailing : .bottomLeading) {
-                if m.state == "failed", let err = m.error, !err.isEmpty {
-                    Text(err)
-                        .font(.caption2)
-                        .foregroundColor(.red)
-                        .padding(6)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(theme.header))
-                        .frame(maxWidth: 320)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .offset(y: 24)
-                }
-            }
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(highlighted ? theme.accent : .clear, lineWidth: 2))
             .padding(.bottom, m.state == "failed" && !(m.error ?? "").isEmpty ? 26 : 0)
             if m.from != "me" { Spacer(minLength: 70) }
+        }
+    }
+
+    /// The bubble itself: quote, content, meta.
+    @ViewBuilder
+    private var bubbleCore: some View {
+        VStack(alignment: m.from == "me" ? .trailing : .leading, spacing: 2) {
+            if let qid = m.replyTo, m.retracted != true {
+                quoteBlock(qid)
+            }
+            if m.retracted == true {
+                Text("Letter withdrawn")
+                    .font(.system(size: 13).italic())
+                    .foregroundColor(theme.secondary)
+            } else if let att = m.attachment {
+                AttachmentBubble(model: model, m: m, att: att, theme: theme)
+            } else if m.text.contains("`") || m.text.contains("*") || m.text.contains("[") || m.text.contains(">") {
+                MarkdownText(text: m.text, theme: theme, size: 13.5)
+                    .foregroundColor(m.from == "me" ? theme.ownText : theme.text)
+                    .textSelection(.enabled)
+            } else {
+                Text(m.text)
+                    .font(.system(size: 13.5))
+                    .foregroundColor(m.from == "me" ? theme.ownText : theme.text)
+                    .textSelection(.enabled)
+            }
+            HStack(spacing: 3) {
+                if m.editedAt != nil && m.retracted != true {
+                    Text("edited")
+                        .font(.system(size: 9).italic())
+                        .foregroundColor(m.from == "me" ? theme.ownText.opacity(0.6) : theme.secondary)
+                }
+                Text(Self.clock(m.at))
+                    .font(.system(size: 9.5))
+                    .foregroundColor(m.from == "me" ? theme.ownText.opacity(0.6) : theme.secondary)
+                if m.from == "me" {
+                    if m.state == "sent" {
+                        Image(systemName: m.readAt != nil ? "checkmark.circle.fill" : "checkmark")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundColor(m.readAt != nil ? theme.accent : theme.secondary)
+                            .help(m.readAt != nil ? "Read" : "Sent")
+                    } else {
+                        Image(systemName: m.state == "failed" ? "exclamationmark.circle" : "clock")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundColor(m.state == "failed" ? .red : theme.ownText.opacity(0.6))
+                            .help(m.state == "failed" ? (m.error ?? "Failed to send") : "Sending…")
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(bubbleFill)
+        .clipShape(BubbleShape(mine: m.from == "me"))
+        .overlay(alignment: m.from == "me" ? .bottomTrailing : .bottomLeading) {
+            if m.state == "failed", let err = m.error, !err.isEmpty {
+                Text(err)
+                    .font(.caption2)
+                    .foregroundColor(.red)
+                    .padding(6)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(theme.header))
+                    .frame(maxWidth: 320)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .offset(y: 24)
+            }
+        }
+    }
+
+    /// The quoted letter a reply carries: author and a short excerpt.
+    @ViewBuilder
+    private func quoteBlock(_ qid: String) -> some View {
+        if let q = conv.messages.first(where: { $0.id == qid }) {
+            let name = q.from == "me" ? "You" : (model.vault.contacts[conv.contactId]?.displayName ?? model.vault.contacts[conv.contactId]?.username ?? conv.contactId)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(theme.accent)
+                Text(q.retracted == true ? "Letter withdrawn" : (q.text.isEmpty ? "📎 Attachment" : q.text))
+                    .font(.system(size: 11))
+                    .foregroundColor(theme.secondary)
+                    .lineLimit(2)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 6).fill(theme.secondary.opacity(0.15)))
         }
     }
 
@@ -657,5 +855,67 @@ struct StickerPicker: View {
         guard thumbs[key] == nil else { return }
         guard let bytes = try? await Packs.itemBytes(model, item), let img = NSImage(data: bytes) else { return }
         thumbs[key] = img
+    }
+}
+
+/// Picks a conversation to receive a forwarded copy of a letter (§
+/// forward): the copy is sent fresh under the target conversation.
+struct ForwardSheet: View {
+    let model: AppModel
+    let fromConvId: String
+    let messageId: String
+    let theme: Theme
+    @Environment(\.dismiss) private var dismiss
+
+    private var targets: [Conversation] {
+        model.vault.conversations.values
+            .filter { $0.id != fromConvId && $0.archivedAt == nil }
+            .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("Forward to")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(theme.text)
+                .padding(.top, 14)
+                .padding(.bottom, 8)
+            if targets.isEmpty {
+                Text("No other conversations yet.")
+                    .font(.system(size: 12))
+                    .foregroundColor(theme.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List(targets) { c in
+                    Button {
+                        Task { await model.forwardMessage(fromConvId: fromConvId, messageId: messageId, toConvId: c.id) }
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 10) {
+                            AvatarBadge(name: model.vault.contacts[c.contactId]?.displayName ?? model.vault.contacts[c.contactId]?.username ?? c.contactId, theme: theme,
+                                        imageData: model.vault.contacts[c.contactId]?.avatarData,
+                                        stampId: model.vault.contacts[c.contactId]?.accountId)
+                            Text(model.vault.contacts[c.contactId]?.displayName ?? model.vault.contacts[c.contactId]?.username ?? c.contactId)
+                                .font(.system(size: 13))
+                                .foregroundColor(theme.text)
+                                .lineLimit(1)
+                            Spacer()
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(Color.clear)
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+            }
+            HStack {
+                Button("Cancel") { dismiss() }
+                Spacer()
+            }
+            .padding(12)
+        }
+        .background(theme.header)
+        .frame(width: 360, height: 400)
     }
 }

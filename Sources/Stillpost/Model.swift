@@ -30,7 +30,7 @@ struct Contact: Codable {
 struct Message: Codable, Identifiable {
     var id: String
     let from: String // "me" or the sender's account id
-    let text: String
+    var text: String
     let at: Int
     var state: String // sending | sent | failed
     /// An attached file (§14): manifest + locations, prepared locally,
@@ -41,6 +41,14 @@ struct Message: Codable, Identifiable {
     var readAt: Int?
     /// Why a send failed, shown on the bubble instead of staying mute.
     var error: String?
+    /// Message id (hex) this letter quotes, when it is a reply (§16).
+    var replyTo: String?
+    /// Unix time the author last edited this letter (CT 8).
+    var editedAt: Int?
+    /// Withdrawn everywhere it was delivered (CT 9): shown as a stub.
+    var retracted: Bool?
+    /// Emoji -> accounts that reacted, including this account (CT 10).
+    var reactions: [String: [String]]?
 }
 
 struct Conversation: Codable, Identifiable {
@@ -53,6 +61,9 @@ struct Conversation: Codable, Identifiable {
     var pinned: Int?
     /// Unix time archived; archived conversations leave the main list.
     var archivedAt: Int?
+    /// Letters that arrived while this conversation was not open. Cleared
+    /// when the conversation is opened.
+    var unread: Int?
 }
 
 struct Vault: Codable {
