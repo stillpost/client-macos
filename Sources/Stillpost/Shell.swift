@@ -188,6 +188,9 @@ struct ChatListPane: View {
     let model: AppModel
     let theme: Theme
     @Binding var selected: String?
+    /// Collapse the list to focus on the conversation (also via
+    /// double-click on the divider).
+    @Binding var collapsed: Bool
     @State private var query = ""
     @State private var newAddress = ""
     @FocusState private var startFocused: Bool
@@ -226,6 +229,16 @@ struct ChatListPane: View {
             HStack(spacing: 8) {
                 Text("Chats").font(.title3.weight(.bold)).foregroundColor(theme.text)
                 Spacer()
+                Button {
+                    collapsed = true
+                } label: {
+                    Image(systemName: "sidebar.leading")
+                        .font(.system(size: 13))
+                        .foregroundColor(theme.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Collapse the list to focus on the conversation")
+                .accessibilityLabel("Collapse chat list")
             }
             .padding(.horizontal, 14)
             .padding(.top, 12)

@@ -8,6 +8,12 @@ struct MainView: View {
     @Environment(\.colorScheme) private var scheme
     let model: AppModel
     let theme: Theme
+    /// The chat list's width, remembered across launches. The divider
+    /// between it and the conversation drags; double-click collapses.
+    @AppStorage("chatlist-width") private var chatListWidth: Double = 300
+    @AppStorage("chatlist-collapsed") private var chatListCollapsed = false
+    private let listMin: Double = 220
+    private let listMax: Double = 480
 
     var body: some View {
         HStack(spacing: 0) {
@@ -18,9 +24,28 @@ struct MainView: View {
                 SettingsSurface(model: model, theme: theme)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ChatListPane(model: model, theme: theme, selected: Binding(
-                    get: { model.selectedConversation },
-                    set: { model.selectedConversation = $0 }))
+                if chatListCollapsed {
+                    // Collapsed: a slim strip that opens the list again.
+                    Button {
+                        withAnimation(.easeOut(duration: 0.15)) { chatListCollapsed = false }
+                    } label: {
+                        Image(systemName: "sidebar.leading")
+                            .font(.system(size: 13))
+                            .foregroundColor(theme.secondary)
+                            .frame(width: 26, height: 40)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Show the chat list")
+                    .accessibilityLabel("Show chat list")
+                } else {
+                    ChatListPane(model: model, theme: theme, selected: Binding(
+                        get: { model.selectedConversation },
+                        set: { model.selectedConversation = $0 }),
+                        collapsed: $chatListCollapsed)
+                        .frame(width: chatListWidth)
+                    listDivider
+                }
                 if model.railTab == 0, let sel = model.selectedConversation, let conv = model.vault.conversations[sel] {
                     ChatView(model: model, conv: conv, theme: theme)
                 } else {
@@ -38,6 +63,31 @@ struct MainView: View {
         }
         .task { await liveLoop() }
         .task { await profileSweepLoop() }
+    }
+
+    /// The draggable edge between the chat list and the conversation:
+    /// drag resizes, double-click collapses (focus on the convo).
+    private var listDivider: some View {
+        Rectangle()
+            .fill(theme.header)
+            .frame(width: 1)
+            .overlay {
+                Rectangle()
+                    .fill(.clear)
+                    .frame(width: 8)
+                    .contentShape(Rectangle())
+                    .onHover { hovering in
+                        if hovering { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                    }
+                    .gesture(DragGesture(minimumDistance: 1)
+                        .onChanged { v in
+                            chatListWidth = min(listMax, max(listMin, chatListWidth + v.translation.width))
+                        })
+                    .onTapGesture(count: 2) {
+                        withAnimation(.easeOut(duration: 0.15)) { chatListCollapsed = true }
+                    }
+            }
+            .help("Drag to resize; double-click to collapse")
     }
 
     private func liveLoop() async {
@@ -449,6 +499,17 @@ struct Bubble: View {
             if m.from == "me" { Spacer(minLength: 70) }
             VStack(alignment: m.from == "me" ? .trailing : .leading, spacing: 3) {
                 bubbleCore
+                // A failed send names its reason right under the letter,
+                // inside the column's width — an unconstrained overlay
+                // collapsed into a one-word-wide column and buried the
+                // pane (the glitch the screenshot caught).
+                if m.state == "failed", let err = m.error, !err.isEmpty {
+                    Text(err)
+                        .font(.caption2)
+                        .foregroundColor(.red)
+                        .multilineTextAlignment(m.from == "me" ? .trailing : .leading)
+                        .frame(maxWidth: 320, alignment: m.from == "me" ? .trailing : .leading)
+                }
                 // Reactions sit outside the bubble's fill, like the web's
                 // chips under the letter.
                 if let rx = m.reactions, !rx.isEmpty, m.retracted != true {
@@ -465,7 +526,6 @@ struct Bubble: View {
                 }
             }
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(highlighted ? theme.accent : .clear, lineWidth: 2))
-            .padding(.bottom, m.state == "failed" && !(m.error ?? "").isEmpty ? 26 : 0)
             if m.from != "me" { Spacer(minLength: 70) }
         }
     }
@@ -521,18 +581,6 @@ struct Bubble: View {
         .padding(.vertical, 5)
         .background(bubbleFill)
         .clipShape(BubbleShape(mine: m.from == "me"))
-        .overlay(alignment: m.from == "me" ? .bottomTrailing : .bottomLeading) {
-            if m.state == "failed", let err = m.error, !err.isEmpty {
-                Text(err)
-                    .font(.caption2)
-                    .foregroundColor(.red)
-                    .padding(6)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(theme.header))
-                    .frame(maxWidth: 320)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .offset(y: 24)
-            }
-        }
     }
 
     /// The quoted letter a reply carries: author and a short excerpt.

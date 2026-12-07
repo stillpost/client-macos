@@ -89,10 +89,11 @@ struct Vault: Codable {
               var loaded = try? JSONDecoder().decode(Vault.self, from: data) else { return v }
         // Control letters once landed as empty received bubbles (a
         // rendering bug since fixed); drop the stored residue: a real
-        // letter always has text or an attachment.
+        // letter always has text or an attachment, in either direction,
+        // unless it was withdrawn.
         for (id, var conv) in loaded.conversations {
             let before = conv.messages.count
-            conv.messages.removeAll { $0.from != "me" && $0.text.isEmpty && $0.attachment == nil }
+            conv.messages.removeAll { $0.text.isEmpty && $0.attachment == nil && $0.retracted != true }
             if conv.messages.count != before { loaded.conversations[id] = conv }
         }
         return loaded
