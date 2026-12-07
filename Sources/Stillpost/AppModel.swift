@@ -178,11 +178,26 @@ final class AppModel {
         guard var conv = vault.conversations[address] else { return }
         let hadUnread = (conv.unread ?? 0) > 0
         conv.unread = nil
+        if let last = conv.messages.last {
+            conv.readUntil = max(conv.readUntil ?? 0, last.at)
+        }
         vault.conversations[address] = conv
         vault.save()
         if hadUnread, let contact = vault.contacts[conv.contactId], let last = conv.messages.last {
             Task { await mirror(MirrorPayload(kind: "read", conv: contact.accountId, at: last.at)) }
         }
+    }
+
+    /// Snapshots how far this device read when a conversation closes:
+    /// letters that arrived on screen count as read even though no
+    /// badge ever rose.
+    func markReadUpTo(address: String) {
+        guard var conv = vault.conversations[address], let last = conv.messages.last else { return }
+        let until = max(conv.readUntil ?? 0, last.at)
+        guard until > (conv.readUntil ?? 0) else { return }
+        conv.readUntil = until
+        vault.conversations[address] = conv
+        vault.save()
     }
 
     /// Sends a text letter: look up, verify the account, seal to every
@@ -363,6 +378,57 @@ final class AppModel {
             conv.messages[i].readAt = at
         }
         vault.conversations[contactAddress] = conv
+        vault.save()
+    }
+
+    // MARK: Typing notices (§ signals): ephemeral CT 6 letters — the
+    // empty CBOR map, thirty seconds to live, never stored.
+
+    /// One notice per conversation per 2.5 seconds while the keystrokes
+    /// keep coming, exactly the web's rate.
+    private var lastTypingSent: [String: Int] = [:]
+
+    func sendTyping(address: String) {
+        guard let relay = relay, let id = identity,
+              let contact = vault.contacts[address],
+              contact.accountId != id.account_id else { return }
+        let t = Int(Date().timeIntervalSince1970)
+        if t - (lastTypingSent[address] ?? 0) < 2 { return } // 2.5s, whole seconds
+        lastTypingSent[address] = t
+        Task {
+            do {
+                let b = try await lookup(address)
+                guard b["account_id"] as? String == contact.accountId else { return }
+                let convId = (try Core.call("conversation_id", ["a": id.account_id, "b": contact.accountId])) as? String ?? ""
+                var envelopes: [String] = []
+                for d in (b["devices"] as? [[String: Any]]) ?? [] {
+                    guard let pk = d["prekey_spki"] as? String, !pk.isEmpty,
+                          (try? Core.callObject("fingerprint", ["spki": pk])) != nil else { continue }
+                    let sealed = try Core.callObject("seal_extension", [
+                        "identity": JSONValue.of(id),
+                        "to": ["account_id": b["account_id"] as? String ?? "", "device_id": d["device_id"] as? String ?? "", "prekey_spki": pk, "server_id": relay.id],
+                        "content_type": 6,
+                        "conversation_id": convId,
+                        "body": "a0",
+                        "now": t,
+                        "ttl": 30,
+                    ])
+                    if let e = sealed["envelope"] as? String { envelopes.append(e) }
+                }
+                guard !envelopes.isEmpty else { return }
+                _ = try await RelayTransport.control(id, relay.info, relay.url, Op.send, ["envelopes": envelopes])
+            } catch {
+                // Ephemeral: the next keystroke retries.
+            }
+        }
+    }
+
+    /// A peer's typing notice lights for six seconds.
+    func noteTyping(senderAccount: String) {
+        guard let addr = vault.contacts.first(where: { $0.value.accountId == senderAccount })?.key,
+              var c = vault.contacts[addr] else { return }
+        c.typingUntil = Int(Date().timeIntervalSince1970) + 6
+        vault.contacts[addr] = c
         vault.save()
     }
 
@@ -677,6 +743,11 @@ final class AppModel {
                 }
                 // Revisions (edit 8, retract 9) and reactions (10) are
                 // addressed by target id, not conversation: apply and ack.
+                if contentType == 6 {
+                    noteTyping(senderAccount: senderAccount)
+                    if let mid = msg["message_id"] as? String { acks.append(mid) }
+                    continue
+                }
                 if contentType == 8 || contentType == 9 {
                     applyRevision(senderAccount: senderAccount, contentType: contentType, bodyHex: msg["body"] as? String ?? "")
                     if let mid = msg["message_id"] as? String { acks.append(mid) }
@@ -719,8 +790,14 @@ final class AppModel {
                     conv.messages.append(received)
                     conv.updatedAt = conv.messages.last!.at
                     // Unread: a letter that arrived while this conversation
-                    // was not open (§ like the web's hidden-tab rule).
-                    if selectedConversation != address { conv.unread = (conv.unread ?? 0) + 1 }
+                    // was not open (§ like the web's hidden-tab rule), and
+                    // never one the account has already read elsewhere.
+                    if selectedConversation != address, received.at > (conv.readUntil ?? 0) {
+                        conv.unread = (conv.unread ?? 0) + 1
+                    }
+                    if selectedConversation == address {
+                        conv.readUntil = max(conv.readUntil ?? 0, received.at)
+                    }
                 }
                 vault.conversations[address] = conv
                 if let stored = conv.messages.last { mirrorMessage(conv: conv, message: stored) }

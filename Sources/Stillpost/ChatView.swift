@@ -141,6 +141,8 @@ struct ChatView: View {
     /// Select mode: tap letters to gather them, then copy or delete.
     @State private var selecting = false
     @State private var selectedIds: Set<String> = []
+    /// Ticks once a second so the typing notice expires on screen.
+    @State private var typingTick = 0
     /// Only a window of the newest letters renders; older ones load on
     /// demand, like the web's PAGE window (§ history pagination).
     @State private var shownCount = 60
@@ -208,6 +210,15 @@ struct ChatView: View {
                 ForwardSheet(model: model, fromConvId: conv.id, messageId: fid, theme: theme)
             }
         }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                typingTick += 1
+            }
+        }
+        .onDisappear {
+            model.markReadUpTo(address: conv.id)
+        }
     }
 
     private var header: some View {
@@ -260,9 +271,15 @@ struct ChatView: View {
                     .font(.system(size: 14, weight: .medium))
                     .foregroundColor(theme.text)
                 HStack(spacing: 6) {
-                    Text("end-to-end encrypted")
-                        .font(.system(size: 11))
-                        .foregroundColor(theme.secondary)
+                    if (model.vault.contacts[conv.contactId]?.typingUntil ?? 0) > Int(Date().timeIntervalSince1970), typingTick >= 0 {
+                        Text("typing…")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(theme.accent)
+                    } else {
+                        Text("end-to-end encrypted")
+                            .font(.system(size: 11))
+                            .foregroundColor(theme.secondary)
+                    }
                     if model.vault.contacts[conv.contactId]?.verifiedAt != nil {
                         Image(systemName: "checkmark.seal.fill")
                             .font(.system(size: 10))
@@ -359,6 +376,10 @@ struct ChatView: View {
                 .background(theme.field)
                 .clipShape(RoundedRectangle(cornerRadius: 18))
                 .onSubmit(send)
+                .onChange(of: draft) { _, text in
+                    guard !text.isEmpty else { return }
+                    model.sendTyping(address: conv.id)
+                }
             Button(action: send) {
                 Image(systemName: "paperplane.fill")
                     .font(.system(size: 14))

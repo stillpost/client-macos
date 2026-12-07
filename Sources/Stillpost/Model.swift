@@ -25,6 +25,9 @@ struct Contact: Codable {
     /** Unix time the user compared safety codes in person and marked
      * this contact verified (§ safety codes). */
     var verifiedAt: Int?
+    /** Unix time until which this contact last looked typing (§ signals:
+     * ephemeral, six seconds per notice). */
+    var typingUntil: Int?
 }
 
 struct Message: Codable, Identifiable {
@@ -64,6 +67,10 @@ struct Conversation: Codable, Identifiable {
     /// Letters that arrived while this conversation was not open. Cleared
     /// when the conversation is opened.
     var unread: Int?
+    /// How far this account has read (§ unread): a mirrored letter older
+    /// than this was already read on a sibling - it must not raise the
+    /// badge, no matter which mirror packet lands first.
+    var readUntil: Int?
 }
 
 struct Vault: Codable {

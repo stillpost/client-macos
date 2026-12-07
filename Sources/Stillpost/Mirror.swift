@@ -184,6 +184,7 @@ extension AppModel {
                         conv.messages[i].readAt = now
                     }
                     conv.unread = nil
+                    conv.readUntil = max(conv.readUntil ?? 0, at)
                     vault.conversations[addr] = conv
                 }
             }
@@ -213,7 +214,8 @@ extension AppModel {
         conv.messages.append(msg)
         conv.messages.sort { $0.at < $1.at }
         conv.updatedAt = max(conv.updatedAt, msg.at)
-        if from != "me", selectedConversation != address {
+        if from != "me", selectedConversation != address,
+           msg.at > (conv.readUntil ?? 0) {
             conv.unread = (conv.unread ?? 0) + 1
         }
         vault.conversations[address] = conv

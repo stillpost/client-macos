@@ -297,6 +297,10 @@ enum Smoke {
                     try await Task.sleep(nanoseconds: 500_000_000)
                 }
                 check("sibling's read arrived", readMirrored)
+                if !readMirrored, let c = newcomer.vault.conversations[addrA] {
+                    let ticks = c.messages.filter { $0.from == "me" && $0.readAt != nil }.count
+                    print("    dbg: unread=\(c.unread ?? -1) readUntil=\(c.readUntil ?? -1) ticks=\(ticks) msgs=\(c.messages.count)")
+                }
             }
         } catch {
             print("reverse pairing failed: \(error)")
