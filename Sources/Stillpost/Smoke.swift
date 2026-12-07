@@ -403,6 +403,45 @@ enum Smoke {
             print("[\(checks)] group round trip: FAIL")
         }
 
+        // A voice note (§14 kind "voice"): a synthetic AAC/m4a takes
+        // the exact send path a real recording does — manifest kind,
+        // duration, digest — and the receiver's bytes verify. No mic.
+        do {
+            let tone = FileManager.default.temporaryDirectory.appendingPathComponent("tone-\(UUID().uuidString).m4a")
+            guard voiceTestTone(url: tone, seconds: 0.7) else {
+                checks += 1; failures += 1
+                print("[\(checks)] the tone encoded: FAIL")
+                throw RelayError.unreachable("tone")
+            }
+            let addrB = a.addressOf(b.relay!)
+            let addrA = b.addressOf(a.relay!)
+            let bytes = try Data(contentsOf: tone)
+            let ref = try await Attachment.prepare(bytes, name: "Voice note", type: "audio/mp4", voice: true, durationMs: 700)
+            await a.send(to: addrB, "", attachment: ref)
+            checks += 1
+            print("[\(checks)] A sent the voice note: \(a.vault.conversations[addrB]?.messages.last?.state == "sent" ? "ok" : "FAIL")")
+            var got: Message? = nil
+            for _ in 0..<10 {
+                _ = try? await b.fetchOnce()
+                got = b.vault.conversations[addrA]?.messages.last { $0.attachment != nil }
+                if got != nil { break }
+                try await Task.sleep(nanoseconds: 500_000_000)
+            }
+            checks += 1
+            let okKind = got?.attachment?.kind == "voice" && (got?.attachment?.manifest["duration_ms"] as? Int ?? 0) == 700
+            print("[\(checks)] B received the voice note: \(okKind ? "ok" : "FAIL")")
+            if okKind, let remote = got?.attachment {
+                let plain = try await Attachment.download(b.identity!, b.vault.relays.filter { $0.account != nil }, remote) { _ in }
+                let digest = (try Core.call("sha384", ["data": AppModel.hex(plain)])) as? String ?? ""
+                checks += 1
+                print("[\(checks)] voice note bytes verified: \(digest == (remote.manifest["digest"] as? String ?? "") ? "ok" : "FAIL")")
+            }
+            try? FileManager.default.removeItem(at: tone)
+        } catch {
+            failures += 1; checks += 1
+            print("[\(checks)] voice round trip: FAIL (\(error))")
+        }
+
         print(failures == 0 ? "SMOKE OK (\(checks) checks)" : "SMOKE FAILED (\(failures) of \(checks) checks failed)")
         return failures == 0 ? 0 : 1
     }

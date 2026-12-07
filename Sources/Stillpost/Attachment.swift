@@ -220,7 +220,7 @@ enum Attachment {
     /// when the preference asks and the stream gains anything: the
     /// manifest then describes the compressed bytes while name and media
     /// type still describe the original, and label 18 names the format.
-    static func prepare(_ data: Data, name: String, type: String, voice: Bool = false) async throws -> Ref {
+    static func prepare(_ data: Data, name: String, type: String, voice: Bool = false, durationMs: Int? = nil) async throws -> Ref {
         let kind = kindOf(type, voice: voice)
         var stored = data
         var comp: String?
@@ -240,6 +240,7 @@ enum Attachment {
             "expires_at": Int(Date().timeIntervalSince1970) + TRANSFER_TTL,
         ])
         manifest["kind"] = kind
+        if let durationMs { manifest["duration_ms"] = durationMs }
         if let comp { manifest["comp"] = comp }
         // A small verified preview uses the manifest for images, like
         // the web's describe() — so a bubble can show the picture before
@@ -390,5 +391,27 @@ enum Attachment {
         if n < 1 << 20 { return String(format: "%.1f KB", Double(n) / 1024) }
         if n < 1 << 30 { return String(format: "%.1f MB", Double(n) / Double(1 << 20)) }
         return String(format: "%.1f GB", Double(n) / Double(1 << 30))
+    }
+}
+
+// A tiny on-disk cache keyed by file id: auto-fetched voice notes and
+// images land here so a bubble never downloads twice and playback can
+// start without a second round trip.
+enum AttachmentCache {
+    static var dir: URL {
+        let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Stillpost/attachments", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+
+    static func url(_ fileId: String) -> URL { dir.appendingPathComponent(fileId) }
+
+    static func store(_ fileId: String, _ data: Data) {
+        try? data.write(to: url(fileId), options: .completeFileProtection)
+    }
+
+    static func load(_ fileId: String) -> Data? {
+        try? Data(contentsOf: url(fileId))
     }
 }

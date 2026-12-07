@@ -211,6 +211,20 @@ final class AppModel {
     /// Sends a text letter: look up, verify the account, seal to every
     /// ready device, submit. One letter, one ID across all seals.
     /// `replyTo`: the message id this letter quotes (§ replies).
+    /// A voice note (§14, attachment kind "voice"): AAC in an m4a at
+    /// the web's settings, named like the web names it. The recording
+    /// file is deleted once its bytes are in the vault.
+    func sendVoice(_ convId: String, url: URL, durationMs: Int) async {
+        guard let data = try? Data(contentsOf: url) else { return }
+        do {
+            let ref = try await Attachment.prepare(data, name: "Voice note", type: "audio/mp4", voice: true, durationMs: durationMs)
+            await send(to: convId, "", attachment: ref)
+        } catch {
+            lastSendError = "Couldn't send the voice note: \(error.localizedDescription)"
+        }
+        try? FileManager.default.removeItem(at: url)
+    }
+
     func send(to address: String, _ text: String, attachment: Attachment.Ref? = nil, replyTo: String? = nil) async {
         guard let relay = relay, let id = identity, let contact = vault.contacts[address] else { return }
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -816,6 +830,22 @@ final class AppModel {
                     }
                     ref.status = "remote"
                     remote = ref
+                    // Small images and voice notes download on arrival,
+                    // like the web's auto-fetch (8 MiB cap). The bytes
+                    // land in the attachment cache; the bubble finds
+                    // them there on its first render.
+                    if let kind = manifest["kind"] as? String, ["image", "voice"].contains(kind),
+                       let size = manifest["size"] as? Int, size <= 8 << 20,
+                       let fid = manifest["file_id"] as? String,
+                       let aid = identity {
+                        let relays = vault.relays.filter { $0.account != nil }
+                        Task { [weak self] in
+                            guard let self, AttachmentCache.load(fid) == nil else { return }
+                            if let bytes = try? await Attachment.download(aid, relays, ref, onProgress: { _ in }) {
+                                AttachmentCache.store(fid, bytes)
+                            }
+                        }
+                    }
                 }
                 // Profiles travel with letters (§31.7).
                 await ingestSenderProfile(item.sender_profile, root: senderRoot, address: address)

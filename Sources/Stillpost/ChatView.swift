@@ -168,6 +168,10 @@ struct ChatView: View {
     /// demand, like the web's PAGE window (§ history pagination).
     @State private var shownCount = 60
     private let page = 60
+    /// An in-progress voice recording; non-nil swaps the composer for
+    /// the record bar, exactly like the web's `rec`.
+    @State private var recorder: VoiceRecorder?
+    @State private var recError = ""
 
     /// The same five picks the web offers (§ reactions).
     static let picks = ["👍", "❤️", "😂", "😮", "😢"]
@@ -377,6 +381,12 @@ struct ChatView: View {
                 .background(theme.field)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             }
+            if !recError.isEmpty { recErrorLine(recError) }
+            if let rec = recorder, rec.active {
+                VoiceRecordBar(recorder: rec, model: model, convId: conv.id, theme: theme) {
+                    recorder = nil
+                }
+            } else {
             HStack(spacing: 10) {
             Button(action: {}) {
                 Image(systemName: "face.dashed")
@@ -397,6 +407,15 @@ struct ChatView: View {
             }
             .buttonStyle(.plain)
             .help("Attach a file")
+            Button(action: startVoice) {
+                Image(systemName: "mic")
+                    .font(.system(size: 14))
+                    .foregroundColor(theme.secondary)
+                    .frame(width: 30, height: 34)
+            }
+            .buttonStyle(.plain)
+            .disabled(recorder?.active == true)
+            .help("Record a voice note")
             TextField("Type a message", text: $draft, axis: .vertical)
                 .textFieldStyle(.plain)
                 .foregroundColor(theme.text)
@@ -425,8 +444,21 @@ struct ChatView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(theme.chatBg)
+            }
         }
         .background(theme.chatBg)
+    }
+
+    /// One line of red: why the last recording attempt failed.
+    private func recErrorLine(_ text: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10))
+            Text(text).font(.system(size: 11.5))
+        }
+        .foregroundColor(.red)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 4)
     }
 
     private func send() {
@@ -494,6 +526,17 @@ struct ChatView: View {
 
     /// Picks files and sends each as an attachment letter (§14): the
     /// caption travels with every file, like the web's onFiles.
+    /// Starts a voice recording; on refusal the composer shows why.
+    private func startVoice() {
+        recError = ""
+        let rec = VoiceRecorder()
+        guard rec.start() else {
+            recError = rec.error ?? "Stillpost can't use the microphone. Allow it in System Settings to record voice notes."
+            return
+        }
+        recorder = rec
+    }
+
     private func attach() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
@@ -806,6 +849,156 @@ struct DashedLink: View {
     }
 }
 
+/// The in-progress recording bar: discard, elapsed time, send. The
+/// web's composer row, in SwiftUI.
+struct VoiceRecordBar: View {
+    @ObservedObject var recorder: VoiceRecorder
+    let model: AppModel
+    let convId: String
+    let theme: Theme
+    let onDone: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button {
+                recorder.cancel()
+                onDone()
+            } label: {
+                Image(systemName: "trash")
+                    .font(.system(size: 14))
+                    .foregroundColor(theme.secondary)
+                    .frame(width: 30, height: 34)
+            }
+            .buttonStyle(.plain)
+            .help("Discard recording")
+            HStack(spacing: 6) {
+                Circle().fill(.red).frame(width: 8, height: 8)
+                Text("Recording")
+                    .font(.system(size: 12.5))
+                    .foregroundColor(theme.text)
+                Text(String(format: "%d:%02d", recorder.elapsed / 60, recorder.elapsed % 60))
+                    .font(.system(size: 12.5).monospacedDigit())
+                    .foregroundColor(theme.secondary)
+            }
+            Spacer()
+            Button {
+                onDone()
+                if let take = recorder.stop() {
+                    Task { await model.sendVoice(convId, url: take.url, durationMs: take.durationMs) }
+                }
+            } label: {
+                Text("Send voice note")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Capsule().fill(theme.accent))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(theme.chatBg)
+        .onDisappear { recorder.cancel() }
+    }
+}
+
+/// A voice note (or any audio) in a bubble: play/pause, a position
+/// slider, "Voice note · 0:07" — the web's audio row. Bytes come from
+/// the attachment cache, an auto-fetch, or a download on first play.
+struct VoiceRow: View {
+    let model: AppModel
+    let att: Attachment.Ref
+    let theme: Theme
+    @State private var player: VoicePlayer?
+    @State private var data: Data?
+    @State private var busy = false
+    @State private var pct = 0
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button {
+                toggle()
+            } label: {
+                ZStack {
+                    Circle().fill(theme.accent).frame(width: 34, height: 34)
+                    if busy {
+                        Text("\(pct)%").font(.system(size: 9, weight: .semibold)).foregroundColor(.white)
+                    } else if playing {
+                        Image(systemName: "pause.fill").font(.system(size: 13)).foregroundColor(.white)
+                    } else {
+                        Image(systemName: "play.fill").font(.system(size: 13)).foregroundColor(.white)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(busy)
+            VStack(alignment: .leading, spacing: 4) {
+                Slider(value: Binding(
+                    get: { player.map { $0.duration > 0 ? $0.position / $0.duration : 0 } ?? 0 },
+                    set: { v in if let p = player { p.seek(v * p.duration) } }
+                ), in: 0...1)
+                .controlSize(.mini)
+                .disabled(player == nil)
+                Text("\(att.kind == "voice" ? "Voice note" : att.name) · \(fmt(current)) / \(fmt(total))")
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundColor(theme.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 10).fill(theme.secondary.opacity(0.1)))
+        .onAppear {
+            if data == nil { data = AttachmentCache.load(att.fileId) }
+        }
+        .onDisappear {
+            player?.stopForGood()
+            player = nil
+        }
+    }
+
+    private var playing: Bool { player?.playing == true }
+    private var total: Double { player?.duration ?? Double(att.manifest["duration_ms"] as? Int ?? 0) / 1000 }
+    private var current: Double {
+        if let p = player, p.playing || p.position > 0 { return p.position }
+        return 0
+    }
+
+    private func toggle() {
+        if let p = player { p.toggle(); return }
+        guard !busy else { return }
+        busy = true; pct = 0
+        Task {
+            do {
+                let bytes: Data
+                if let cached = data { bytes = cached }
+                else {
+                    bytes = try await Attachment.download(model.identity!, model.vault.relays.filter { $0.account != nil }, att) { f in
+                        Task { @MainActor in pct = Int(f * 100) }
+                    }
+                    AttachmentCache.store(att.fileId, bytes)
+                }
+                let p = VoicePlayer(data: bytes, durationMs: att.manifest["duration_ms"] as? Int ?? 0)
+                if p.player == nil {
+                    model.lastSendError = "This recording's format can't be played here."
+                } else {
+                    data = bytes
+                    player = p
+                    p.toggle()
+                }
+            } catch {
+                model.lastSendError = "Couldn't fetch the voice note: \(error.localizedDescription)"
+            }
+            busy = false
+        }
+    }
+
+    private func fmt(_ t: Double) -> String {
+        let s = max(0, Int(t.rounded()))
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
 /// A letter's attachment (§14): images show their verified preview and
 /// open the full file on click; everything else is a download row.
 struct AttachmentBubble: View {
@@ -834,6 +1027,8 @@ struct AttachmentBubble: View {
         if att.status == "failed" {
             Label(att.error ?? "This file failed to transfer.", systemImage: "exclamationmark.triangle")
                 .font(.caption).foregroundColor(.red)
+        } else if att.kind == "voice" || att.kind == "audio" {
+            VoiceRow(model: model, att: att, theme: theme)
         } else if let image = preview {
             // Images show inline at once: the verified thumb from the
             // manifest, or the full bytes once downloaded. Click opens
