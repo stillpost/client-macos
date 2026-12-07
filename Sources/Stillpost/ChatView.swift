@@ -303,16 +303,24 @@ struct ChatView: View {
                 }
             }
             Spacer()
+            headerActions
+            Image(systemName: "lock.fill").font(.system(size: 12)).foregroundColor(theme.secondary)
+        }
+    }
+
+    /// The header's right cluster: call options, verify, and the lock.
+    private var headerActions: some View {
+        HStack(spacing: 10) {
+            CallHeaderButtons(calls: model.calls, address: conv.id, theme: theme)
             Button {
                 showVerify = true
             } label: {
-                Image(systemName: model.vault.contacts[conv.contactId]?.verifiedAt != nil ? "checkmark.seal" : "checkmark.seal")
+                Image(systemName: "checkmark.seal")
                     .font(.system(size: 13))
                     .foregroundColor(theme.secondary)
             }
             .buttonStyle(.plain)
             .help("Compare safety codes")
-            Image(systemName: "lock.fill").font(.system(size: 12)).foregroundColor(theme.secondary)
         }
     }
 
@@ -1018,5 +1026,41 @@ struct ForwardSheet: View {
         }
         .background(theme.header)
         .frame(width: 360, height: 400)
+    }
+}
+
+
+/// The header's call options (§16): voice and video, disabled while a
+/// call is live.
+struct CallHeaderButtons: View {
+    @ObservedObject var calls: CallModel
+    let address: String
+    let theme: Theme
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button {
+                calls.startCall(address: address, video: false)
+            } label: {
+                Image(systemName: "phone.fill")
+                    .font(.system(size: 13))
+                    .foregroundColor(theme.secondary)
+            }
+            .buttonStyle(.plain)
+            .disabled(!calls.isIdle)
+            .help("Voice call")
+            .accessibilityLabel("Voice call")
+            Button {
+                calls.startCall(address: address, video: true)
+            } label: {
+                Image(systemName: "video.fill")
+                    .font(.system(size: 13))
+                    .foregroundColor(theme.secondary)
+            }
+            .buttonStyle(.plain)
+            .disabled(!calls.isIdle)
+            .help("Video call")
+            .accessibilityLabel("Video call")
+        }
     }
 }

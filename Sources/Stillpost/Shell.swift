@@ -121,6 +121,8 @@ struct RootView: View {
                 OnboardingView(model: model, theme: t)
             }
         }
+        // The call screen overlays everything (§16).
+        .overlay { CallOverlay(calls: model.calls, theme: t) }
         .background(t.chatBg)
     }
 }

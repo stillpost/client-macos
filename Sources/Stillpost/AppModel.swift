@@ -14,6 +14,7 @@ enum Op {
     static let fetch = 5
     static let ack = 6
     static let subscribe = 11
+    static let iceServers = 14
     static let profilePublish = 9
     static let profileAvatar = 10
     static let pairingOpen = 16
@@ -74,8 +75,12 @@ final class AppModel {
     }
     func stopStream() { stream?.stop() }
 
+    /// Calls (§16): one per app; the model wires signalling to it.
+    let calls = CallModel()
+
     init(vault: Vault = .load()) {
         self.vault = vault
+        calls.model = self
     }
 
     var relay: Relay? { vault.relays.first }
@@ -695,6 +700,14 @@ final class AppModel {
             if let blocked = vault.contacts.values.first(where: { $0.blockedAt != nil && $0.rootSpki == item.sender_root_spki }) {
                 if let eid = try? Core.call("envelope_id", ["envelope": item.envelope]) as? String { acks.append(eid) }
                 _ = blocked
+                continue
+            }
+            // A call signal is routed like a peer message (§16.1) but is
+            // never a letter: open it in the call model and ack the
+            // envelope id. Nothing is stored, nothing renders.
+            if (try? Core.call("envelope_class", ["envelope": item.envelope]) as? String) == "call_signal" {
+                await calls.receive(item)
+                if let eid = try? Core.call("envelope_id", ["envelope": item.envelope]) as? String { acks.append(eid) }
                 continue
             }
             do {

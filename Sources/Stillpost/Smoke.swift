@@ -309,6 +309,58 @@ enum Smoke {
             print("[\(checks)] reverse pairing: FAIL")
         }
 
+        // ---- Calls (§16): the full signalling lifecycle over the real
+        // relay - offer, ring, accept, connect, hang up.
+        do {
+            let caller = a
+            let callee = b
+            let callsA = caller.calls
+            let callsB = callee.calls
+            let callAddr = caller.addressOf(callee.relay!)
+            await MainActor.run { callsA.startCall(address: callAddr, video: false) }
+            // The offer must reach the callee and ring them.
+            var rang = false
+            for _ in 0..<20 {
+                _ = try? await callee.fetchOnce()
+                if await MainActor.run(body: { callsB.phase == .ringing }) { rang = true; break }
+                try await Task.sleep(nanoseconds: 500_000_000)
+            }
+            check("the call rang the callee", rang)
+            if rang {
+                await MainActor.run { callsB.accept(video: false) }
+                var connected = false
+                for _ in 0..<40 {
+                    _ = try? await caller.fetchOnce()
+                    _ = try? await callee.fetchOnce()
+                    if await MainActor.run(body: { callsA.phase == .connected && callsB.phase == .connected }) {
+                        connected = true
+                        break
+                    }
+                    try await Task.sleep(nanoseconds: 500_000_000)
+                }
+                check("both sides saw the call connect", connected)
+                if connected {
+                    await MainActor.run { callsA.hangup() }
+                    var ended = false
+                    for _ in 0..<20 {
+                        _ = try? await callee.fetchOnce()
+                        if await MainActor.run(body: { callsB.phase.isEnded && !callsB.isIdle }) {
+                            ended = true
+                            break
+                        }
+                        try await Task.sleep(nanoseconds: 500_000_000)
+                    }
+                    check("the callee saw the hang-up", ended)
+                }
+                await MainActor.run { callsA.hangup(); callsB.hangup() }
+            }
+        } catch {
+            print("call failed: \(error)")
+            failures += 1
+            checks += 1
+            print("[\(checks)] call lifecycle: FAIL")
+        }
+
         print(failures == 0 ? "SMOKE OK (\(checks) checks)" : "SMOKE FAILED (\(failures) of \(checks) checks failed)")
         return failures == 0 ? 0 : 1
     }

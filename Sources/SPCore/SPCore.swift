@@ -47,13 +47,75 @@ public enum Core {
     public static func qrPng(payload: String, size: UInt32 = 480) -> Data? {
         guard let buf = _qrPng(payload, size) else { return nil }
         defer { _freeBuf(buf) }
-        // struct SptcBuf { data: *mut u8; len: usize }
+        return bufData(buf)
+    }
+
+    /// Reads an SptcBuf { data: *mut u8; len: usize } into Data.
+    static func bufData(_ buf: OpaquePointer) -> Data? {
         let p = UnsafeRawPointer(buf)
         let dataPtr = p.load(as: UnsafeMutablePointer<UInt8>.self)
         let len = p.load(fromByteOffset: MemoryLayout<UnsafeMutablePointer<UInt8>>.stride, as: Int.self)
         guard len > 0 else { return nil }
         return Data(bytes: dataPtr, count: len)
     }
+
+    // ---- The call engine (client-core/src/ffi.rs). ------------------------
+
+    @_silgen_name("sptc_call_create")
+    private static func _callCreate(_ ice: UnsafePointer<CChar>!) -> UInt64
+    @_silgen_name("sptc_call_offer")
+    private static func _callOffer(_ handle: UInt64) -> OpaquePointer!
+    @_silgen_name("sptc_call_answer")
+    private static func _callAnswer(_ handle: UInt64, _ sdp: UnsafePointer<CChar>!) -> OpaquePointer!
+    @_silgen_name("sptc_call_set_answer")
+    private static func _callSetAnswer(_ handle: UInt64, _ sdp: UnsafePointer<CChar>!) -> Int32
+    @_silgen_name("sptc_call_set_keys")
+    private static func _callSetKeys(_ handle: UInt64, _ myKid: UInt64, _ peerKid: UInt64, _ secret: UnsafePointer<CChar>!) -> Int32
+    @_silgen_name("sptc_call_push_mic")
+    private static func _callPushMic(_ handle: UInt64, _ pcm: UnsafePointer<Int16>!, _ samples: Int) -> Int32
+    @_silgen_name("sptc_call_pull_speaker")
+    private static func _callPullSpeaker(_ handle: UInt64, _ out: UnsafeMutablePointer<Int16>!, _ max: Int) -> Int
+    @_silgen_name("sptc_call_state")
+    private static func _callState(_ handle: UInt64) -> Int32
+    @_silgen_name("sptc_call_close")
+    private static func _callClose(_ handle: UInt64) -> Void
+
+    /// Starts a call leg; the handle lives in the core's registry.
+    public static func callCreate(ice: String) -> UInt64? {
+        let h = _callCreate(ice)
+        return h == 0 ? nil : h
+    }
+
+    public static func callOffer(_ handle: UInt64) -> String? {
+        guard let buf = _callOffer(handle) else { return nil }
+        defer { _freeBuf(buf) }
+        return bufData(buf).flatMap { String(data: $0, encoding: .utf8) }
+    }
+
+    public static func callAnswer(_ handle: UInt64, sdp: String) -> String? {
+        guard let buf = _callAnswer(handle, sdp) else { return nil }
+        defer { _freeBuf(buf) }
+        return bufData(buf).flatMap { String(data: $0, encoding: .utf8) }
+    }
+
+    public static func callSetAnswer(_ handle: UInt64, sdp: String) -> Bool { _callSetAnswer(handle, sdp) == 0 }
+
+    public static func callSetKeys(_ handle: UInt64, myKid: UInt64, peerKid: UInt64, secret: String) -> Bool {
+        _callSetKeys(handle, myKid, peerKid, secret) == 0
+    }
+
+    public static func callPushMic(_ handle: UInt64, _ pcm: UnsafePointer<Int16>, samples: Int) {
+        _ = _callPushMic(handle, pcm, samples)
+    }
+
+    /// Decoded peer PCM; returns samples written.
+    public static func callPullSpeaker(_ handle: UInt64, out: UnsafeMutablePointer<Int16>, max: Int) -> Int {
+        _callPullSpeaker(handle, out, max)
+    }
+
+    public static func callState(_ handle: UInt64) -> Int32 { _callState(handle) }
+
+    public static func callClose(_ handle: UInt64) { _callClose(handle) }
 
     public static var abiVersion: UInt32 { _abiVersion() }
     public static var version: String { String(cString: _version()) }
