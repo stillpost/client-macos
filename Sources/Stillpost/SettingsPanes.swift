@@ -17,23 +17,27 @@ struct QRCodeView: View {
         // One image from the shared client core: the QR at level H with
         // the Stillpost mark riding the quiet centre, modules knocked
         // out under the mark's card. Nothing is overlaid in SwiftUI.
-        if let data = Core.qrPng(payload: text, size: 480),
-           let img = NSImage(data: data) {
-            Image(nsImage: img)
-                .interpolation(.high)
-                .resizable()
-                .scaledToFit()
-                .frame(width: size, height: size)
-                .accessibilityLabel("QR code")
-        } else {
-            // No core renderer: the plain code, still scannable.
-            Image(nsImage: QRCodeView.legacyImage(for: text) ?? NSImage())
-                .interpolation(.none)
-                .resizable()
-                .scaledToFit()
-                .frame(width: size, height: size)
-                .accessibilityLabel("QR code")
+        // A white card with padding carries it - breathing room and the
+        // scannable contrast the web's .qr surface gives.
+        Group {
+            if let data = Core.qrPng(payload: text, size: 480),
+               let img = NSImage(data: data) {
+                Image(nsImage: img)
+                    .interpolation(.high)
+                    .resizable()
+                    .scaledToFit()
+            } else {
+                // No core renderer: the plain code, still scannable.
+                Image(nsImage: QRCodeView.legacyImage(for: text) ?? NSImage())
+                    .interpolation(.none)
+                    .resizable()
+                    .scaledToFit()
+            }
         }
+        .frame(width: size, height: size)
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white))
+        .accessibilityLabel("QR code")
     }
 
     /// The bare CoreImage code, kept only as the fallback path.
