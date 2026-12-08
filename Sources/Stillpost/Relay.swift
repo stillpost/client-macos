@@ -49,6 +49,9 @@ struct Account: Codable {
     let username: String
     var prekeys: [Prekey]
     let createdAt: Int
+    /// This account's current manifest COSE (hex), kept for the SPT/1.1
+    /// §6.2 refresh cadence; updated on every MANIFEST_UPDATE.
+    var manifest: String?
     /// Watermark for device mirror backfill (§15.9): the last sync-req
     /// asked siblings for everything after this point.
     var mirrorSince: Int?

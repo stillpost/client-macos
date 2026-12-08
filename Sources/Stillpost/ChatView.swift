@@ -621,6 +621,15 @@ struct Bubble: View {
                         .multilineTextAlignment(m.from == "me" ? .trailing : .leading)
                         .frame(maxWidth: 320, alignment: m.from == "me" ? .trailing : .leading)
                 }
+                // SPT/1.1 §7.3: the degraded channel, disclosed under the
+                // sent letter like the web does.
+                if m.from == "me", m.state == "sent", m.degraded == true {
+                    Text("Sent through a recipient device's last-resort prekey — its one-time keys were all used up. Delivery is still end-to-end encrypted.")
+                        .font(.caption2)
+                        .foregroundColor(.orange)
+                        .multilineTextAlignment(.trailing)
+                        .frame(maxWidth: 320, alignment: .trailing)
+                }
                 // Reactions sit outside the bubble's fill, like the web's
                 // chips under the letter.
                 if let rx = m.reactions, !rx.isEmpty, m.retracted != true {

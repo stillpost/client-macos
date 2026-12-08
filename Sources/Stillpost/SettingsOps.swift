@@ -8,6 +8,12 @@ extension AppModel {
     struct DeviceInfo: Identifiable {
         let id: String // device_id
         let hasPrekeys: Bool
+        let lastResort: Bool // this entry's prekey is the flagged reusable one (§7.1)
+        let epoch: Int
+        let status: Int // 0 active, 1 revoked, 2 expired
+        let signingFingerprint: String
+        let encryptionFingerprint: String
+        let createdAt: Int
         func isThisDevice(_ me: String?) -> Bool { id == me }
     }
 
@@ -16,7 +22,84 @@ extension AppModel {
         guard let relay = relay, let id = identity else { return [] }
         let b = try await RelayTransport.control(id, relay.info, relay.url, Op.lookup, ["address": addressOf(relay)])
         let devices = b["devices"] as? [[String: Any]] ?? []
-        return devices.map { DeviceInfo(id: $0["device_id"] as? String ?? "", hasPrekeys: $0["prekey_spki"] != nil) }
+        return devices.map { d in
+            let mf = (try? Core.callObject("manifest_info", ["manifest": d["manifest"] as? String ?? ""])) ?? [:]
+            return DeviceInfo(
+                id: d["device_id"] as? String ?? "",
+                hasPrekeys: d["prekey_spki"] != nil,
+                lastResort: (d["last_resort"] as? Int) == 1,
+                epoch: mf["epoch"] as? Int ?? 0,
+                status: mf["status"] as? Int ?? 0,
+                signingFingerprint: mf["signing_fingerprint"] as? String ?? "",
+                encryptionFingerprint: mf["encryption_fingerprint"] as? String ?? "",
+                createdAt: mf["created_at"] as? Int ?? 0)
+        }
+    }
+
+    /// Builds and submits a MANIFEST_UPDATE (SPT/1.1 §5.1): every active
+    /// device from the directory re-signed at the next epoch; `overrides`
+    /// maps device id to 0/1/2 and absent entries keep their status.
+    /// Returns the number of queued letters the relay discarded (§5.2).
+    @discardableResult
+    func manifestUpdate(overrides: [String: Int] = [:]) async throws -> Int {
+        guard let relay = relay, let id = identity else { throw RelayError.unreachable("No account.") }
+        let b = try await RelayTransport.control(id, relay.info, relay.url, Op.lookup, ["address": addressOf(relay)])
+        let acctEpoch = ((try? Core.callObject("manifest_info", ["manifest": b["manifest"] as? String ?? ""])) ?? [:])["epoch"] as? Int ?? 0
+        var entries: [[String: Any]] = []
+        var epoch = acctEpoch
+        for d in (b["devices"] as? [[String: Any]]) ?? [] {
+            guard let cose = d["manifest"] as? String, !cose.isEmpty else { continue }
+            let mf = (try? Core.callObject("manifest_info", ["manifest": cose])) ?? [:]
+            epoch = max(epoch, mf["epoch"] as? Int ?? 0)
+            let devID = mf["device_id"] as? String ?? ""
+            entries.append([
+                "device_id": devID,
+                "status": overrides[devID] ?? (mf["status"] as? Int ?? 0),
+                "signing_fingerprint": mf["signing_fingerprint"] as? String ?? "",
+                "encryption_fingerprint": mf["encryption_fingerprint"] as? String ?? "",
+                "created_at": mf["created_at"] as? Int ?? 0,
+            ])
+        }
+        let set = try Core.callObject("manifest_update", [
+            "identity": JSONValue.of(id),
+            "entries": entries,
+            "epoch": epoch + 1,
+            "now": Int(Date().timeIntervalSince1970),
+            "validity": 30 * 86400,
+        ])
+        let manifests = set["manifests"] as? [String] ?? []
+        let res = try await RelayTransport.control(id, relay.info, relay.url, Op.manifestUpdate, ["manifests": manifests])
+        if let idx = vault.relays.indices.first(where: { vault.relays[$0].id == relay.id }), let acct = vault.relays[idx].account {
+            var a = acct
+            a.manifest = manifests.first ?? a.manifest
+            vault.relays[idx].account = a
+            vault.save()
+        }
+        return res["dropped"] as? Int ?? 0
+    }
+
+    /// Revokes one device of this account (§5). Returns the number of
+    /// queued letters the relay discarded — the user sees this number.
+    @discardableResult
+    func revokeDevice(_ deviceId: String) async throws -> Int {
+        if deviceId == identity?.device_id {
+            throw RelayError.unreachable("This device cannot revoke itself; do it from another device.")
+        }
+        return try await manifestUpdate(overrides: [deviceId: 1])
+    }
+
+    /// SPT/1.1 §6.2 cadence: refresh when less than half the validity
+    /// window remains or fewer than 24 h are left, checked on each
+    /// successful fetch. A lapsed manifest still answers MANIFEST_UPDATE.
+    func ensureFreshManifest() async {
+        guard let relay = relay, relay.account?.manifest != nil, relay.account?.manifest != "" else { return }
+        guard let mfInfo = try? Core.callObject("manifest_info", ["manifest": relay.account!.manifest!]),
+              let validUntil = mfInfo["valid_until"] as? Int, let validFrom = mfInfo["valid_from"] as? Int else { return }
+        let nowSec = Int(Date().timeIntervalSince1970)
+        let remaining = validUntil - nowSec
+        let window = validUntil - validFrom
+        guard remaining <= max(24 * 3600, window / 2) else { return }
+        _ = try? await manifestUpdate()
     }
 
     /// Publishes a profile: signed by the account root (§31), sequence

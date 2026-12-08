@@ -367,6 +367,9 @@ struct DevicesPane: View {
     @State private var busy = false
     @State private var error = ""
     @State private var adoptCode = ""
+    @State private var confirmRevoke: String?
+    @State private var revoking = false
+    @State private var resultNote = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -379,16 +382,64 @@ struct DevicesPane: View {
                     HStack {
                         Image(systemName: d.isThisDevice(model.identity?.device_id) ? "laptopcomputer" : "laptopcomputer.and.iphone")
                             .foregroundColor(theme.secondary)
-                        Text(d.isThisDevice(model.identity?.device_id) ? "This device — \(String(d.id.prefix(8)))…" : d.id)
+                        Text(d.isThisDevice(model.identity?.device_id) ? "This device — \(String(d.id.prefix(8)))…" : String(d.id.prefix(16)) + "…")
                             .font(.system(size: 13, design: .monospaced))
                             .foregroundColor(theme.text)
                         Spacer()
-                        Text(d.hasPrekeys ? "ready" : "no fresh keys")
+                        Text(d.status == 0 ? (d.hasPrekeys ? "ready" : "no fresh keys") : (d.status == 1 ? "revoked" : "expired"))
                             .font(.caption)
-                            .foregroundColor(d.hasPrekeys ? theme.secondary : .orange)
+                            .foregroundColor(d.status == 0 && d.hasPrekeys ? theme.secondary : .orange)
+                        if d.lastResort {
+                            Text("last-resort in use").font(.caption2).foregroundColor(.orange)
+                        }
+                        // Revocation (SPT/1.1 §5): any live device may
+                        // revoke another; never itself.
+                        if !d.isThisDevice(model.identity?.device_id), d.status == 0 {
+                            if confirmRevoke == d.id {
+                                Button("Revoke for real") {
+                                    Task {
+                                        revoking = true
+                                        do {
+                                            let dropped = try await model.revokeDevice(d.id)
+                                            resultNote = dropped > 0
+                                                ? "Device revoked. \(dropped) queued message\(dropped == 1 ? " was" : "s were") discarded — sealed to the revoked device's keys."
+                                                : "Device revoked. No queued messages had to be discarded."
+                                            devices = (try? await model.ownDevices()) ?? devices
+                                        } catch let err { error = err.localizedDescription }
+                                        revoking = false
+                                        confirmRevoke = nil
+                                    }
+                                }
+                                .buttonStyle(.borderedProminent).tint(.red).controlSize(.small)
+                                .disabled(revoking)
+                                Button("Cancel") { confirmRevoke = nil }
+                                    .buttonStyle(.plain).controlSize(.small)
+                            } else {
+                                Button("Revoke…") { confirmRevoke = d.id; resultNote = "" }
+                                    .buttonStyle(.bordered).controlSize(.small)
+                            }
+                        }
                     }
                     .padding(.vertical, 4)
                 }
+                HStack {
+                    Button("Refresh manifest") {
+                        Task {
+                            revoking = true
+                            do {
+                                _ = try await model.manifestUpdate()
+                                resultNote = "Manifest refreshed at a new epoch."
+                            } catch let err { error = err.localizedDescription }
+                            revoking = false
+                        }
+                    }
+                    .buttonStyle(.bordered).controlSize(.small)
+                    .disabled(revoking)
+                    Text("Refreshes every device's validity at a new epoch; this device also refreshes automatically before the manifest runs low (§6.2).")
+                        .font(.caption).foregroundColor(theme.secondary)
+                }
+                if !resultNote.isEmpty { Text(resultNote).font(.caption).foregroundColor(theme.secondary) }
+                if !error.isEmpty { Text(error).font(.caption).foregroundColor(.red) }
             }
             Divider().background(theme.secondary.opacity(0.3))
             VStack(alignment: .leading, spacing: 8) {

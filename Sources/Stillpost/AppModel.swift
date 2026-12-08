@@ -21,6 +21,8 @@ enum Op {
     static let pairingRead = 17
     static let pairingWrite = 18
     static let deviceAdd = 19
+    /// SPT/1.1 §5.1: publish the complete root-signed manifest set.
+    static let manifestUpdate = 22
     static let pairingRespond = 20
     static let accountDelete = 21
 }
@@ -130,7 +132,7 @@ final class AppModel {
         }
         let username = reg["username"] as? String ?? handle ?? ""
         vault.identity = identity
-        vault.relays[relayIndex].account = Account(username: username, prekeys: keep, createdAt: Int(Date().timeIntervalSince1970))
+        vault.relays[relayIndex].account = Account(username: username, prekeys: keep, createdAt: Int(Date().timeIntervalSince1970), manifest: manifest)
         vault.save()
     }
 
@@ -299,6 +301,7 @@ final class AppModel {
                             "device_id": d["device_id"] as? String ?? "",
                             "prekey_spki": d["prekey_spki"] as? String ?? "",
                             "server_id": relay.id,
+                            "last_resort": (d["last_resort"] as? Int) == 1,
                         ],
                         "manifest": uploaded.manifest,
                         "locations": uploaded.locations.map { ["server_id": $0.server_id, "transfer_id": $0.transfer_id] },
@@ -315,6 +318,7 @@ final class AppModel {
                         "device_id": d["device_id"] as? String ?? "",
                         "prekey_spki": d["prekey_spki"] as? String ?? "",
                         "server_id": relay.id,
+                        "last_resort": (d["last_resort"] as? Int) == 1,
                     ],
                     "text": body,
                     "now": Int(Date().timeIntervalSince1970),
@@ -329,9 +333,16 @@ final class AppModel {
             }
             do { _ = try await RelayTransport.control(id, relay.info, relay.url, Op.send, ["envelopes": envelopes]) }
             catch let e { lastSendError = "submit: \(e)"; throw e }
+            // SPT/1.1 §7.3: disclose the degraded channel when this letter
+            // went to any device through its flagged last-resort prekey.
+            let sealedDevices = ((b["devices"] as? [[String: Any]]) ?? []).filter { d in
+                (d["prekey_spki"] as? String ?? "").isEmpty == false
+            }
+            let degraded = sealedDevices.contains { ($0["last_resort"] as? Int) == 1 }
             mark(address, id: msgId) {
                 $0.state = "sent"
                 $0.id = realId
+                if degraded { $0.degraded = true }
                 // A note to yourself is read the moment you write it.
                 if contact.accountId == id.account_id { $0.readAt = Int(Date().timeIntervalSince1970) }
             }
@@ -715,6 +726,7 @@ final class AppModel {
             do { try await replenish(relayLeft: left) } catch { lastPrekeyError = "replenish: \(error)" }
         }
         await healOwnPrekeys()
+        await ensureFreshManifest()
         return items.count
     }
 

@@ -44,6 +44,9 @@ struct Message: Codable, Identifiable {
     var readAt: Int?
     /// Why a send failed, shown on the bubble instead of staying mute.
     var error: String?
+    /// Sealed through a recipient's flagged last-resort prekey (SPT/1.1
+    /// §7.3): their one-time pool was empty. Disclosed under the bubble.
+    var degraded: Bool?
     /// Message id (hex) this letter quotes, when it is a reply (§16).
     var replyTo: String?
     /// Unix time the author last edited this letter (CT 8).
