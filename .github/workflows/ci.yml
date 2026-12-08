@@ -47,7 +47,7 @@ jobs:
           git submodule update --init
           scripts/build-landing.sh
           go build -o /tmp/stillpost-server ./cmd/stillpost-server
-          /tmp/stillpost-server -store memory -plaintext -addr 127.0.0.1:8443 -rp-id localhost > /tmp/relay.log 2>&1 &
+          /tmp/stillpost-server -store memory -plaintext -addr 127.0.0.1:8443 -rp-id localhost -rate-max 20000 -ctl-max 20000 -send-max 20000 -lookup-max 20000 > /tmp/relay.log 2>&1 &
           for i in $(seq 1 30); do
             curl -fsS http://127.0.0.1:8443/descriptor > /dev/null 2>&1 && break
             sleep 1
