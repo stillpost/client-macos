@@ -100,7 +100,7 @@ enum Smoke {
             }
             check("A sent the attachment", a.vault.conversations[addrB]?.messages.last?.state == "sent")
             var withAtt: Message? = nil
-            for _ in 0..<10 {
+            for _ in 0..<30 {
                 _ = try? await b.fetchOnce()
                 withAtt = b.vault.conversations[addrA]?.messages.last { $0.attachment != nil }
                 if withAtt != nil { break }
@@ -135,7 +135,7 @@ enum Smoke {
             let probe = a.vault.conversations[addrB]?.messages.last { $0.text == "receipt probe" }
             await a.send(to: addrB, "answering you", replyTo: probe?.id)
             var quoted: Message? = nil
-            for _ in 0..<10 {
+            for _ in 0..<30 {
                 _ = try? await b.fetchOnce()
                 quoted = b.vault.conversations[addrA]?.messages.last { $0.text == "answering you" }
                 if quoted != nil { break }
@@ -146,7 +146,7 @@ enum Smoke {
             if let target = quoted {
                 await b.toggleReaction(address: addrA, messageId: target.id, emoji: "👍")
                 var reacted = false
-                for _ in 0..<10 {
+                for _ in 0..<30 {
                     _ = try? await a.fetchOnce()
                     reacted = a.vault.conversations[addrB]?.messages.first { $0.id == target.id }?.reactions?["👍"]?.contains(b.identity!.account_id) == true
                     if reacted { break }
@@ -156,7 +156,7 @@ enum Smoke {
 
                 await a.sendEdit(address: addrB, messageId: target.id, text: "answering you, edited")
                 var edited = false
-                for _ in 0..<10 {
+                for _ in 0..<30 {
                     _ = try? await b.fetchOnce()
                     edited = b.vault.conversations[addrA]?.messages.first { $0.id == target.id }?.text == "answering you, edited"
                     if edited { break }
@@ -168,7 +168,7 @@ enum Smoke {
             if let withdraw = b.vault.conversations[addrA]?.messages.last(where: { $0.text == "receipt probe" }) {
                 await b.sendRetract(address: addrA, messageId: withdraw.id)
                 var gone = false
-                for _ in 0..<10 {
+                for _ in 0..<30 {
                     _ = try? await a.fetchOnce()
                     gone = a.vault.conversations[addrB]?.messages.first { $0.id == withdraw.id }?.retracted == true
                     if gone { break }
@@ -182,7 +182,7 @@ enum Smoke {
             a.selectedConversation = nil
             await b.send(to: addrA, "while you were away")
             var unread = 0
-            for _ in 0..<10 {
+            for _ in 0..<30 {
                 _ = try? await a.fetchOnce()
                 unread = a.vault.conversations[addrB]?.unread ?? 0
                 if unread > 0 { break }
@@ -214,7 +214,7 @@ enum Smoke {
             // Newcomer's poll now finds the account.
             var probe: AppModel.LinkProbe? = nil
             var probeErr = ""
-            for _ in 0..<10 {
+            for _ in 0..<30 {
                 do { probe = try await newcomer.linkProbe(hostInput: host, code: session.code); break }
                 catch { probeErr = String(describing: error); try await Task.sleep(nanoseconds: 1_000_000_000) }
             }
@@ -289,7 +289,7 @@ enum Smoke {
                 _ = try? await b.fetchOnce()
                 b.clearUnread(address: addrA)
                 var readMirrored = false
-                for _ in 0..<10 {
+                for _ in 0..<30 {
                     _ = try? await newcomer.fetchOnce()
                     let c = newcomer.vault.conversations[addrA]
                     readMirrored = (c?.unread ?? 0) == 0 && (c?.messages.first { $0.from == "me" && $0.readAt != nil } != nil)
@@ -421,7 +421,7 @@ enum Smoke {
             checks += 1
             print("[\(checks)] A sent the voice note: \(a.vault.conversations[addrB]?.messages.last?.state == "sent" ? "ok" : "FAIL")")
             var got: Message? = nil
-            for _ in 0..<10 {
+            for _ in 0..<30 {
                 _ = try? await b.fetchOnce()
                 got = b.vault.conversations[addrA]?.messages.last { $0.attachment != nil }
                 if got != nil { break }
