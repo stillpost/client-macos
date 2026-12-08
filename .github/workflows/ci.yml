@@ -32,4 +32,5 @@ jobs:
           workspaces: |
             protocol
             client-core
-      - run: cd client-macos && ./Scripts/build-app.sh
+      # A dependency's cmake crate predates CMake 4's policy cleanup.
+      - run: cd client-macos && CMAKE_POLICY_VERSION_MINIMUM=3.5 ./Scripts/build-app.sh
