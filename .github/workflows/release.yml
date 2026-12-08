@@ -40,14 +40,31 @@ jobs:
         with:
           repository: stillpost/client-web
           path: client-web
+      - uses: actions/checkout@v4
+        with:
+          repository: stillpost/relay
+          path: relay
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
             protocol
             client-core
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: relay/go.mod
+      - name: Start the smoke relay (memory store, plaintext, localhost)
+        run: |
+          cd relay
+          go build -o /tmp/stillpost-server ./cmd/stillpost-server
+          /tmp/stillpost-server -store memory -plaintext -addr 127.0.0.1:8443 -rp-id localhost > /tmp/relay.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8443/descriptor > /dev/null 2>&1 && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8443/descriptor > /dev/null
       - name: Build Stillpost.app
-        run: cd client-macos && SP_VERSION=${{ github.ref_name }} ./Scripts/build-app.sh
+        run: cd client-macos && SP_VERSION=${{ github.ref_name }} ./Scripts/build-app.sh 127.0.0.1:8443
       - name: Bundle
         run: cd client-macos && ditto -c -k --sequesterRsrc --keepParent build/Stillpost.app "Stillpost-${{ github.ref_name }}.zip"
       - name: Upload to the release

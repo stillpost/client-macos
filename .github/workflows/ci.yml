@@ -8,7 +8,8 @@ on:
 jobs:
   build:
     # The full build is the test: scripts/build-app.sh compiles the Rust
-    # cores, links the app bundle, and runs the headless smoke round trip.
+    # cores, links the app bundle, and runs the headless smoke round trip
+    # against a throwaway in-memory relay this job starts first.
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
@@ -26,11 +27,28 @@ jobs:
         with:
           repository: stillpost/client-web
           path: client-web
+      - uses: actions/checkout@v4
+        with:
+          repository: stillpost/relay
+          path: relay
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
             protocol
             client-core
-      # A dependency's cmake crate predates CMake 4's policy cleanup.
-      - run: cd client-macos && CMAKE_POLICY_VERSION_MINIMUM=3.5 ./Scripts/build-app.sh
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: relay/go.mod
+      - name: Start the smoke relay (memory store, plaintext, localhost)
+        run: |
+          cd relay
+          go build -o /tmp/stillpost-server ./cmd/stillpost-server
+          /tmp/stillpost-server -store memory -plaintext -addr 127.0.0.1:8443 -rp-id localhost > /tmp/relay.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8443/descriptor > /dev/null 2>&1 && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8443/descriptor > /dev/null
+      - name: Build and smoke
+        run: cd client-macos && CMAKE_POLICY_VERSION_MINIMUM=3.5 ./Scripts/build-app.sh 127.0.0.1:8443
