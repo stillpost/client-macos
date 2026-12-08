@@ -572,18 +572,21 @@ struct BackupPane: View {
     @State private var status = ""
     @State private var importPass = ""
     @State private var importing = false
+    @State private var restoreMode = "merge"
+    @State private var restoreGroups = 0
+    @State private var phrase: String = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionTitle("Backup", theme)
-            note("One passphrase seals the whole vault — identity keys, relays, contacts, conversations — into a file you keep. The passphrase is the only key to it; there is no recovery.", theme)
+            note("Export your account data — contacts, groups, and conversation list — as an encrypted SPT-012 container. The file holds your data, not your identity: your identity is the recovery phrase below. Keep the file somewhere safe and the passphrase somewhere safer.", theme)
             VStack(alignment: .leading, spacing: 6) {
                 SecureField("Passphrase", text: $passphrase).textFieldStyle(.roundedBorder)
                 SecureField("Repeat passphrase", text: $confirm).textFieldStyle(.roundedBorder)
                 Button("Export encrypted backup…") {
                     let panel = NSSavePanel()
-                    panel.allowedContentTypes = [.json]
-                    panel.nameFieldStringValue = "stillpost-backup.json"
+                    panel.allowedContentTypes = [.data]
+                    panel.nameFieldStringValue = "stillpost-backup.spbc"
                     if panel.runModal() == .OK, let url = panel.url {
                         do {
                             guard passphrase == confirm else { throw RelayError.unreachable("The passphrases don't match.") }
@@ -598,25 +601,52 @@ struct BackupPane: View {
             }
             Divider().background(theme.secondary.opacity(0.3))
             VStack(alignment: .leading, spacing: 6) {
-                Text("Restore from backup").font(.headline).foregroundColor(theme.text)
+                Text("Restore into this Mac").font(.headline).foregroundColor(theme.text)
                 SecureField("Backup passphrase", text: $importPass).textFieldStyle(.roundedBorder)
                 Button("Choose backup file…") { importing = true }
                     .buttonStyle(.bordered)
                 if importing {
+                    Picker("When this Mac already has data:", selection: $restoreMode) {
+                        Text("Merge — keep what is here, add what is missing").tag("merge")
+                        Text("Replace — start from the backup's contents").tag("replace")
+                    }
+                    .pickerStyle(.radioGroup)
                     Button("Pick file") {
                         let panel = NSOpenPanel()
-                        panel.allowedContentTypes = [.json]
+                        panel.allowedContentTypes = [.data]
                         if panel.runModal() == .OK, let url = panel.url {
                             do {
-                                let v = try Backup.import(try Data(contentsOf: url), passphrase: importPass)
+                                let (payload, _) = try Backup.open(try Data(contentsOf: url), passphrase: importPass)
+                                let mode = restoreMode
+                                let v = Backup.apply(payload, mode: mode, to: model.vault)
+                                restoreGroups = Backup.groupCount(payload)
                                 model.restore(v)
-                                status = "Restored. \(v.conversations.count) conversations, \(v.relays.count) relay(s)."
+                                let n = v.contacts.count
+                                status = mode == "replace" ? "Replaced. \(n) contacts, \(restoreGroups) group(s) re-enter as their members re-add you."
+                                    : "Merged. \(n) contacts now on this device; \(restoreGroups) group(s) re-enter as their members re-add you."
                                 importing = false
                             } catch let err { status = err.localizedDescription }
                         }
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(theme.accent)
+                }
+            }
+            Divider().background(theme.secondary.opacity(0.3))
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Recovery phrase").font(.headline).foregroundColor(theme.text)
+                if phrase.isEmpty {
+                    Button("Show my recovery phrase") {
+                        do { phrase = try Backup.phrase(vault: model.vault) } catch let err { status = err.localizedDescription }
+                    }
+                    .buttonStyle(.bordered)
+                    note("24 words, derived from your account's root key. This phrase IS your account — anyone who reads it can become you, and without it no one can recover the account. Shown once per reveal; never stored. Write it down.", theme)
+                } else {
+                    Text(phrase)
+                        .font(.system(.body, design: .monospaced))
+                        .textSelection(.enabled)
+                        .foregroundColor(theme.text)
+                    Button("Hide") { phrase = "" }.buttonStyle(.bordered)
                 }
             }
             if !status.isEmpty { Text(status).font(.caption).foregroundColor(theme.secondary) }

@@ -961,75 +961,175 @@ final class AppModel {
     }
 }
 
-// MARK: - Encrypted backup (§8.2): PBKDF2-SHA256 → AES-GCM, same
-// document shape as the web client's, so backups cross between them.
-
-import CryptoKit
+// MARK: - SPT-012 backup container (SPECIFICATION-1.1 §4): one byte
+// envelope for export, device-to-device restore, and migration. The
+// container carries DATA, never identity keys; the recovery phrase is the
+// root seed's carrier. All cryptography (Argon2id profile, SPBC envelope)
+// happens inside the core via backup_write/backup_open; the client only
+// builds the payload and ships bytes. This replaces the 1.0 PBKDF2 export,
+// whose web and macOS variants could not read each other (audit #17).
 
 enum Backup {
-    static let header = "stillpost-backup"
-    static let iterations = 310_000
+    /// The §4.5 payload for this vault: contacts by host-scoped address,
+    /// group metadata, per-conversation flags. Identity keys, per-device
+    /// key material, and chain keys are deliberately absent.
+    static func payload(_ vault: Vault) throws -> [String: Any] {
+        guard let id = vault.identity else {
+            throw RelayError.unreachable("Create your account before exporting a backup.")
+        }
+        let hostOf = Dictionary(uniqueKeysWithValues: vault.relays.map { ($0.id, $0.host) })
+        let contacts = vault.contacts.values.map { c -> [String: Any] in
+            var d: [String: Any] = [
+                "account_id": c.accountId,
+                "root_spki": c.rootSpki,
+            ]
+            if let h = host(c.id), !c.username.isEmpty { d["addresses"] = [h: c.username] }
+            if let n = c.displayName, !n.isEmpty { d["nickname"] = n }
+            if c.verified { d["verified"] = 1 }
+            if c.blockedAt != nil { d["blocked"] = 1 }
+            return d
+        }
+        let conversations = vault.conversations.values.map { c -> [String: Any] in
+            var d: [String: Any] = [
+                "address": c.id,
+                "kind": c.groupId != nil ? 2 : 1,
+            ]
+            if c.pinned != nil { d["pinned"] = 1 }
+            if let r = c.readUntil { d["last_read"] = r }
+            return d
+        }
+        let groups = vault.groups.values.filter { !$0.removed }.map { g -> [String: Any] in
+            [
+                "group_id": g.state.group_id,
+                "name": g.state.name,
+                "created_at": g.state.created_at,
+                "members": g.state.members.map { m in
+                    ["account_id": m.account_id, "host": m.host, "username": m.username, "role": m.role] as [String: Any]
+                },
+            ]
+        }
+        return [
+            "state_version": vault.stateVersion ?? 0,
+            "account": ["account_id": id.account_id, "root_spki": id.root_spki],
+            "contacts": contacts,
+            "settings": [:] as [String: Any],
+            "conversations_meta": conversations,
+            "groups": groups,
+        ]
+    }
 
+    private static func host(_ address: String) -> String? {
+        let parts = address.split(separator: "@", maxSplits: 1)
+        return parts.count == 2 ? String(parts[1]) : nil
+    }
+
+    /// Seals the vault into a container (.spbc bytes) under the passphrase
+    /// profile (§4.4: Argon2id, honestly a backup passphrase, never a
+    /// recovery phrase).
     static func export(vault: Vault, passphrase: String) throws -> Data {
         guard !passphrase.isEmpty else { throw RelayError.unreachable("Choose a passphrase first.") }
-        let salt = (0..<16).map { _ in UInt8.random(in: 0...255) }
-        let iv = (0..<12).map { _ in UInt8.random(in: 0...255) }
-        let key = pbkdf2SHA256(Array(passphrase.utf8), salt: salt, rounds: iterations)
-        let pt = try JSONEncoder().encode(vault)
-        let sealed = try AES.GCM.seal(pt, using: SymmetricKey(data: Data(key)), nonce: AES.GCM.Nonce(data: Data(iv)))
-        let doc: [String: Any] = [
-            "app": header,
-            "v": 1,
-            "made_at": Int(Date().timeIntervalSince1970),
-            "kdf": ["name": "PBKDF2-SHA256", "iterations": iterations, "salt": Data(salt).base64EncodedString()],
-            "iv": Data(iv).base64EncodedString(),
-            "ct": sealed.ciphertext.base64EncodedString() + "." + sealed.tag.base64EncodedString(),
-        ]
-        return try JSONSerialization.data(withJSONObject: doc, options: [.prettyPrinted])
+        let out = try Core.callObject("backup_write", [
+            "profile": 2,
+            "passphrase": passphrase,
+            "payload": payload(vault),
+            "now": Int(Date().timeIntervalSince1970),
+        ])
+        guard let hex = out["container"] as? String, let data = Data(hexString: hex) else {
+            throw RelayError.unreachable("The core returned a malformed container.")
+        }
+        return data
     }
 
-    static func `import`(_ data: Data, passphrase: String) throws -> Vault {
-        guard let doc = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              doc["app"] as? String == header else {
-            throw RelayError.unreachable("That file is not a Stillpost backup.")
+    /// Opens a container and returns its payload plus metadata. The core
+    /// errors carry the human messages (wrong passphrase, not a container,
+    /// too large).
+    static func open(_ data: Data, passphrase: String) throws -> (payload: [String: Any], created: Int) {
+        guard !passphrase.isEmpty else { throw RelayError.unreachable("Enter the backup passphrase.") }
+        let out = try Core.callObject("backup_open", [
+            "container": data.hexString,
+            "passphrase": passphrase,
+        ])
+        guard let p = out["payload"] as? [String: Any] else {
+            throw RelayError.unreachable("That container does not hold a backup payload.")
         }
-        guard let kdf = doc["kdf"] as? [String: Any],
-              let saltB64 = kdf["salt"] as? String,
-              let ivB64 = doc["iv"] as? String,
-              let ctB64 = doc["ct"] as? String,
-              let salt = Data(base64: saltB64), let iv = Data(base64: ivB64) else {
-            throw RelayError.unreachable("That backup is malformed.")
+        let meta = out["meta"] as? [String: Any] ?? [:]
+        if (meta["profile"] as? Int) == 1 {
+            throw RelayError.unreachable("That container is a sync copy: unlock it with your recovery phrase.")
         }
-        let key = pbkdf2SHA256(Array(passphrase.utf8), salt: [UInt8](salt), rounds: iterations)
-        let parts = ctB64.split(separator: ".").map(String.init)
-        guard parts.count == 2, let ct = Data(base64: parts[0]), let tag = Data(base64: parts[1]) else {
-            throw RelayError.unreachable("That backup is corrupt.")
-        }
-        let sealed = try AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: iv), ciphertext: ct, tag: tag)
-        let pt: Data
-        do {
-            pt = try AES.GCM.open(sealed, using: SymmetricKey(data: Data(key)))
-        } catch {
-            throw RelayError.unreachable("Wrong passphrase, or the backup is corrupt.")
-        }
-        return try JSONDecoder().decode(Vault.self, from: pt)
+        return (p, meta["created"] as? Int ?? 0)
     }
-}
 
-/// PBKDF2-HMAC-SHA256 over CryptoKit's HMAC — no CommonCrypto needed,
-/// and the web client's backups use exactly this derivation.
-func pbkdf2SHA256(_ password: [UInt8], salt: [UInt8], rounds: Int) -> [UInt8] {
-    var block = salt + [0, 0, 0, 1]
-    var u = Array(HMAC<SHA256>.authenticationCode(for: Data(block), using: SymmetricKey(data: Data(password))))
-    var out = u
-    for _ in 1..<rounds {
-        block = Array(u)
-        u = Array(HMAC<SHA256>.authenticationCode(for: Data(block), using: SymmetricKey(data: Data(password))))
-        for i in 0..<out.count { out[i] ^= u[i] }
+    /// The recovery phrase for this account, derived on demand from the
+    /// root seed; shown once per reveal, never stored.
+    static func phrase(vault: Vault) throws -> String {
+        guard let id = vault.identity else { throw RelayError.unreachable("Create your account first.") }
+        let out = try Core.callObject("backup_phrase_from_seed", ["seed": id.root_seed])
+        guard let phrase = out["phrase"] as? String else {
+            throw RelayError.unreachable("The core could not derive the phrase.")
+        }
+        return phrase
     }
-    return out
+
+    /// Applies a container payload to a vault (§4.6). `replace` starts from
+    /// an empty vault; `merge` keeps this device's contacts and unions the
+    /// container's in. Group metadata is surfaced as a count only: chain
+    /// keys do not survive restore and the group re-entry flow is a
+    /// declared SPT/1.1 open item.
+    static func apply(_ payload: [String: Any], mode: String, to vault: Vault) -> Vault {
+        var v = vault
+        if mode == "replace" {
+            var fresh = Vault()
+            fresh.stateVersion = Vault.currentStateVersion
+            v = fresh
+        }
+        let hosts = Set(v.relays.map { $0.host })
+        var contacts = v.contacts
+        let container = payload["contacts"] as? [[String: Any]] ?? []
+        for c in container {
+            guard let accountId = c["account_id"] as? String else { continue }
+            let addresses = c["addresses"] as? [String: String] ?? [:]
+            // Prefer an address on a relay this device already holds; any
+            // host still yields an addressbook entry that resolves once the
+            // relay is added.
+            let (host, username) = addresses.sorted { hosts.contains($0.key) && !hosts.contains($1.key) }.first
+                .map { ($0.key, $0.value) } ?? ("", "")
+            guard !username.isEmpty else { continue }
+            let address = "\(username)@\(host)"
+            let existing = contacts[address]
+            contacts[address] = Contact(
+                id: address,
+                accountId: accountId,
+                rootSpki: (c["root_spki"] as? String) ?? existing?.rootSpki ?? "",
+                username: username,
+                verified: (c["verified"] as? Int) == 1 ? true : existing?.verified ?? false,
+                blockedAt: (c["blocked"] as? Int) == 1 ? (existing?.blockedAt ?? Int(Date().timeIntervalSince1970)) : existing?.blockedAt,
+                displayName: (c["nickname"] as? String) ?? existing?.displayName,
+                verifiedAt: (c["verified"] as? Int) == 1 ? (existing?.verifiedAt ?? Int(Date().timeIntervalSince1970)) : existing?.verifiedAt,
+            )
+        }
+        v.contacts = contacts
+        return v
+    }
+
+    /// How many groups the container knows about, for the restore summary.
+    static func groupCount(_ payload: [String: Any]) -> Int {
+        (payload["groups"] as? [[String: Any]] ?? []).count
+    }
 }
 
 extension Data {
-    init?(base64: String) { self.init(base64Encoded: base64) }
+    /// Lowercase hex text, the container codec's byte convention (§4.5).
+    var hexString: String { map { String(format: "%02x", $0) }.joined() }
+    init?(hexString: String) {
+        guard hexString.count % 2 == 0 else { return nil }
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(hexString.count / 2)
+        var index = hexString.startIndex
+        while index < hexString.endIndex {
+            guard let b = UInt8(hexString[index...hexString.index(index, offsetBy: 1)], radix: 16) else { return nil }
+            bytes.append(b)
+            index = hexString.index(index, offsetBy: 2)
+        }
+        self.init(bytes)
+    }
 }

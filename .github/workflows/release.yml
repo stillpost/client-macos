@@ -1,0 +1,58 @@
+name: Release
+
+# Cutting a tag builds the signed-out-of-band macOS app and attaches it to
+# the GitHub release. The build links the protocol and client-core static
+# libraries from sibling checkouts; siblings track their default branches —
+# a tagged app is therefore "this tag's app code with current cores", which
+# is the honest description until cores gain their own release cadence.
+# The bundle is not codesigned or notarized (no Apple certs in CI); the
+# README's install step clears the quarantine bit.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build only, skip the release upload'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: client-macos
+      - uses: actions/checkout@v4
+        with:
+          repository: stillpost/protocol
+          path: protocol
+      - uses: actions/checkout@v4
+        with:
+          repository: stillpost/client-core
+          path: client-core
+      - uses: actions/checkout@v4
+        with:
+          repository: stillpost/client-web
+          path: client-web
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            protocol
+            client-core
+      - name: Build Stillpost.app
+        run: cd client-macos && SP_VERSION=${{ github.ref_name }} ./Scripts/build-app.sh
+      - name: Bundle
+        run: cd client-macos && ditto -c -k --sequesterRsrc --keepParent build/Stillpost.app "Stillpost-${{ github.ref_name }}.zip"
+      - name: Upload to the release
+        if: ${{ !inputs.dry_run }}
+        uses: softprops/action-gh-release@v2
+        with:
+          files: client-macos/Stillpost-*.zip
+          generate_release_notes: true
