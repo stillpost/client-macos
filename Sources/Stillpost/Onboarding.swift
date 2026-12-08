@@ -10,6 +10,7 @@ struct OnboardingView: View {
     @State private var handle = ""
     @State private var fingerprint = ""
     @State private var foundHost = ""
+    @State private var foundCapabilities: [Int]?
     @State private var useHandle = false
     @State private var busy = false
     @State private var stepText = ""
@@ -49,6 +50,7 @@ struct OnboardingView: View {
                                     let found = try await RelayTransport.fetchDescriptor(RelayTransport.normalizeUrl(host))
                                     fingerprint = found.info.root_fingerprint
                                     foundHost = found.host
+                                    foundCapabilities = found.info.capabilities
                                 } catch let err { self.error = errorText(err) }
                                 busy = false
                             }
@@ -74,6 +76,7 @@ struct OnboardingView: View {
                         .fontDesign(.monospaced).font(.caption)
                         .foregroundColor(theme.text)
                         .textSelection(.enabled)
+                    ProtocolBadges(capabilities: foundCapabilities, showClient: true, theme: theme)
                     Text("Compare this with whoever runs the relay. Once you trust it, Stillpost refuses this address if it ever presents a different identity.")
                         .font(.caption).foregroundColor(theme.secondary)
                     if !linking {
@@ -116,7 +119,7 @@ struct OnboardingView: View {
                             // Back stays enabled while creating: it cancels.
                             Button("Back") {
                                 if busy { busy = false; stepText = "" }
-                                fingerprint = ""; foundHost = ""; error = ""
+                                fingerprint = ""; foundHost = ""; foundCapabilities = nil; error = ""
                             }
                         }
                         Divider().background(theme.secondary.opacity(0.3))
