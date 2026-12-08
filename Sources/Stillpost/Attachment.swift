@@ -309,7 +309,7 @@ enum Attachment {
                 "count": count,
                 "now": Int(Date().timeIntervalSince1970),
             ], sealed.bytes)
-            let body = try await RelayTransport.postRaw(relay.url, data: req.bytes)
+            let body = try await RelayTransport.postRaw(relay.url, relay.info, req.bytes)
             let out = try Core.callObject("control_response", [
                 "identity": JSONValue.of(id),
                 "relay": JSONValue.of(relay.info),
@@ -350,7 +350,7 @@ enum Attachment {
         guard let blobHex = req["blob"] as? String, let blob = AppModel.bytes(blobHex) else {
             throw RelayError.unreachable("Couldn't build the download request.")
         }
-        let res = try await RelayTransport.postRaw(relay.url, data: blob)
+        let res = try await RelayTransport.postRaw(relay.url, relay.info, blob)
         let out = try Core.callBin("transfer_get_open", [
             "identity": JSONValue.of(id),
             "relay": JSONValue.of(relay.info),

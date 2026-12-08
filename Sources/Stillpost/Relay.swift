@@ -17,6 +17,16 @@ struct RelayInfo: Codable {
     let expires_at: Int
     let descriptor: String
     let vapid_public_key: String?
+    /// Major protocol version the relay speaks (descriptor label 0).
+    /// Endpoints derive from it: /v1/control, /v2/control, ...
+    let version: Int?
+    /// Optional relay services (descriptor label 12): uint64 codes,
+    /// 1..63 spec-fixed. Empty when the relay offers none.
+    let capabilities: [Int]?
+
+    /// The endpoint namespace for this relay's protocol version, defaulting
+    /// to /v1 for relays pinned before descriptors carried a version.
+    var apiVersion: Int { max(1, version ?? 1) }
 }
 
 struct Relay: Codable {
@@ -86,10 +96,22 @@ enum RelayError: Error, LocalizedError {
 }
 
 enum RelayTransport {
+    /// Plain GET returning the body, or empty Data on any failure or
+    /// non-200 (used for the descriptor bootstrap's fallback probing).
+    static func getBytes(_ urlString: String) async throws -> Data {
+        guard let url = URL(string: urlString) else { return Data() }
+        do {
+            let (data, resp) = try await URLSession.shared.data(from: url)
+            return (resp as? HTTPURLResponse)?.statusCode == 200 ? data : Data()
+        } catch {
+            return Data()
+        }
+    }
+
     /// Raw binary POST to the control endpoint (attachment transfers):
     /// opaque sealed envelopes, never readable by the relay.
-    static func postRaw(_ url: String, data: Data) async throws -> Data {
-        guard let endpoint = URL(string: url + "/v1/control") else { throw RelayError.unreachable("Bad relay URL.") }
+    static func postRaw(_ url: String, _ info: RelayInfo?, _ data: Data) async throws -> Data {
+        guard let endpoint = URL(string: url + "/v\(info?.apiVersion ?? 1)/control") else { throw RelayError.unreachable("Bad relay URL.") }
         var req = URLRequest(url: endpoint)
         req.httpMethod = "POST"
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
@@ -114,17 +136,14 @@ enum RelayTransport {
     }
 
     static func fetchDescriptor(_ baseUrl: String) async throws -> (url: String, info: RelayInfo, host: String) {
-        guard let url = URL(string: baseUrl + "/v1/descriptor") else {
-            throw RelayError.unreachable("That address doesn't parse.")
-        }
-        let (data, resp): (Data, URLResponse)
-        do {
-            (data, resp) = try await URLSession.shared.data(from: url)
-        } catch {
-            throw RelayError.unreachable("Couldn't reach \(baseUrl). Check the address and that the relay is running.")
-        }
-        guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
-            throw RelayError.unreachable("\(baseUrl) answered \((resp as? HTTPURLResponse)?.statusCode ?? 0). It doesn't look like a Stillpost relay.")
+        // Bootstrap: the unversioned path works on every relay regardless of
+        // which major versions it serves; the descriptor's own version field
+        // (label 0) then says which endpoint namespace to talk. Older relays
+        // answer only on /v1/descriptor.
+        var data = try await getBytes(baseUrl + "/descriptor")
+        if data.isEmpty { data = try await getBytes(baseUrl + "/v1/descriptor") }
+        guard !data.isEmpty else {
+            throw RelayError.unreachable("\(baseUrl) did not answer with a relay descriptor.")
         }
         let descriptor = data.map { String(format: "%02x", $0) }.joined()
         let info = try Core.callObject("verify_descriptor", ["descriptor": descriptor, "now": Int(Date().timeIntervalSince1970)])
@@ -168,7 +187,7 @@ enum RelayTransport {
               let bytes = Data(hex: blob) else {
             throw RelayError.transport("The core could not build a request envelope.")
         }
-        guard let url = URL(string: base + "/v1/control") else {
+        guard let url = URL(string: base + "/v\(info.apiVersion)/control") else {
             throw RelayError.unreachable("Bad relay address.")
         }
         var request = URLRequest(url: url)

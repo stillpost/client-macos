@@ -35,7 +35,7 @@ final class LiveStream: NSObject {
 
     private func connect() {
         guard running, let relay = model.relay, relay.account != nil else { return }
-        guard let url = URL(string: relay.url.replacingOccurrences(of: "http", with: "ws") + "/v1/stream") else { return }
+        guard let url = URL(string: relay.url.replacingOccurrences(of: "http", with: "ws") + "/v\(relay.info.apiVersion)/stream") else { return }
         let task = URLSession.shared.webSocketTask(with: url)
         self.task = task
         task.resume()
