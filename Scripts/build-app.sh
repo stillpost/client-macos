@@ -74,6 +74,6 @@ PLIST
 find "$APP" -name '.fuse_hidden*' -delete
 
 echo "== smoke (headless round trip) =="
-"$APP/Contents/MacOS/Stillpost" --smoke "${1:-127.0.0.1:8443}" | tail -3
+"$APP/Contents/MacOS/Stillpost" --smoke "${1:-127.0.0.1:8443}"
 
 echo "Built $APP"
