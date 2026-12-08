@@ -81,8 +81,16 @@ final class AppModel {
 
     init(vault: Vault = .load()) {
         self.vault = vault
+        if vault.blockedByNewerState {
+            stateRefusal = "This Mac's Stillpost data was written by a newer version of the app (state \(vault.stateVersion ?? 0); this build supports \(Vault.currentStateVersion)). Update Stillpost to open it — the data is untouched."
+        }
         calls.model = self
     }
+
+    /// SPT/1.1 §2.3: set when the local vault's state ladder is newer than
+    /// this build supports; the UI blocks with an update notice instead of
+    /// opening (and possibly corrupting) future storage.
+    var stateRefusal: String?
 
     var relay: Relay? { vault.relays.first }
     var identity: Identity? { vault.identity }

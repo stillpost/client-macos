@@ -115,7 +115,9 @@ struct RootView: View {
     var body: some View {
         let t = Theme.resolve(ThemeChoice(rawValue: themeChoice) ?? .auto, scheme)
         Group {
-            if model.relay?.account != nil {
+            if let refusal = model.stateRefusal {
+                StateRefusalView(message: refusal, theme: t)
+            } else if model.relay?.account != nil {
                 MainView(model: model, theme: t)
             } else {
                 OnboardingView(model: model, theme: t)
@@ -124,6 +126,29 @@ struct RootView: View {
         // The call screen overlays everything (§16).
         .overlay { CallOverlay(calls: model.calls, theme: t) }
         .background(t.chatBg)
+    }
+}
+
+/// SPT/1.1 §2.3: full-screen notice shown instead of the app when the local
+/// vault was written by a newer build. Nothing else renders; the stored data
+/// stays untouched.
+struct StateRefusalView: View {
+    let message: String
+    let theme: Theme
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(nsImage: NSImage(named: "stillpost-mark") ?? NSImage())
+                .resizable().frame(width: 64, height: 64).opacity(0.9)
+            Text("Update required")
+                .font(.title3.weight(.semibold))
+            Text(message)
+                .font(.callout)
+                .foregroundColor(theme.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 420)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.chatBg)
     }
 }
 

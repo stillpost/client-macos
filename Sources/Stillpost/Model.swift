@@ -96,9 +96,25 @@ struct Vault: Codable {
     var orphanChains: [OrphanChain] = []
     /// Group letters held for chains that have not arrived yet.
     var heldTexts: [HeldText] = []
+    /// SPT/1.1 §2.1 state ladder: absent = 0 (pre-field vault), 1 = current
+    /// Boletus baseline. A value above `currentStateVersion` refuses to open
+    /// (loud downgrade refusal, never silent reinterpretation).
+    var stateVersion: Int?
+    /// Transient, never persisted (excluded from CodingKeys): set by load()
+    /// when the stored ladder is newer than this build understands.
+    var blockedByNewerState = false
     /// Where this vault persists. Tests and smoke runs point this at a
     /// temp directory so they can never touch a real user's vault.
     var dir: URL? = Vault.defaultDir()
+
+    /// SPT/1.1 §2.1: the current state-ladder baseline this build writes.
+    static let currentStateVersion = 1
+
+    enum CodingKeys: String, CodingKey {
+        case identity, relays, contacts, conversations, packs, groups
+        case orphanChains, heldTexts, dir
+        case stateVersion = "state_version"
+    }
 
     static func defaultDir() -> URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
@@ -113,21 +129,35 @@ struct Vault: Codable {
             guard let data = try? Data(contentsOf: dir.appendingPathComponent("vault.json"), options: .mappedIfSafe),
                   var loaded = try? JSONDecoder().decode(Vault.self, from: data) else { return v }
             Self.dropResidue(&loaded)
+            Self.stateCheck(&loaded)
             return loaded
         }
         // The vault lives in the Keychain; a leftover plaintext vault.json
         // from before the migration is imported once and then removed.
         if let data = KeychainVault.read(), var loaded = try? JSONDecoder().decode(Vault.self, from: data) {
             Self.dropResidue(&loaded)
+            Self.stateCheck(&loaded)
             return loaded
         }
         guard let dir = v.dir,
               let data = try? Data(contentsOf: dir.appendingPathComponent("vault.json"), options: .mappedIfSafe),
               var loaded = try? JSONDecoder().decode(Vault.self, from: data) else { return v }
         Self.dropResidue(&loaded)
+        Self.stateCheck(&loaded)
         var migrated = loaded
         migrated.save()
         return migrated
+    }
+
+    /// SPT/1.1 §2.1/§2.3: vaults from the future refuse to open. The flag is
+    /// transient; the stored bytes stay untouched until a newer app opens
+    /// them or the user restores from a container.
+    private static func stateCheck(_ loaded: inout Vault) {
+        if (loaded.stateVersion ?? 0) > currentStateVersion {
+            loaded.blockedByNewerState = true
+        } else if (loaded.stateVersion ?? 0) < currentStateVersion {
+            loaded.stateVersion = currentStateVersion
+        }
     }
 
     /// Control letters once landed as empty received bubbles (a

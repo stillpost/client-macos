@@ -752,9 +752,13 @@ struct AboutPane: View {
         VStack(alignment: .leading, spacing: 12) {
             sectionTitle("About", theme)
             let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+            let relayServices = model.relay?.info.capabilities?.isEmpty == false
+                ? model.relay!.info.capabilities!.map(String.init).joined(separator: ", ")
+                : "none advertised"
             kv("App", "Stillpost for macOS \(appVersion)", theme)
             kv("Protocol core", "stillpost-core \(Core.version) · ABI \(Core.abiVersion)", theme)
             kv("License", "Apache License 2.0", theme)
+            kv("Relay services", relayServices, theme)
             Link("Source and license", destination: URL(string: "https://github.com/stillpost/client-macos/blob/main/LICENSE")!)
                 .font(.callout)
             note("No webview, no third-party network calls, no analytics. Keys live on this device; the relay sees only opaque ciphertext.", theme)
