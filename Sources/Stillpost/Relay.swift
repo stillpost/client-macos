@@ -49,7 +49,7 @@ struct Account: Codable {
     let username: String
     var prekeys: [Prekey]
     let createdAt: Int
-    /// Watermark for device mirror backfill (§15.8): the last sync-req
+    /// Watermark for device mirror backfill (§15.9): the last sync-req
     /// asked siblings for everything after this point.
     var mirrorSince: Int?
     /// The account's published profile on THIS relay, adopted from the

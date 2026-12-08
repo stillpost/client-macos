@@ -1,4 +1,4 @@
-// The device mirror (§15.8): this account's other devices share state
+// The device mirror (§15.9): this account's other devices share state
 // through the relay as extension envelopes (content type 5). A device
 // that pairs later asks its siblings for everything since its
 // watermark; siblings answer with bounded batches; ordinary letters
@@ -171,7 +171,7 @@ extension AppModel {
             await serveSyncReq(since: p.since ?? 0)
         case "read":
             // A sibling's read state, syncing unread across devices
-            // (§15.8): the sibling read this conversation up to `at`.
+            // (§15.9): the sibling read this conversation up to `at`.
             // Clear the badge and mark this account's own letters read
             // past that point - the ticks say what is true even when a
             // wire receipt was missed.

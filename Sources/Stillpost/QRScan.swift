@@ -1,5 +1,5 @@
 // Camera QR scanning with AVFoundation — the Mac scans the other
-// device's pairing code and joins as the new device (§18.3). Native
+// device's pairing code and joins as the new device (§17.1). Native
 // frameworks only.
 
 import AVFoundation

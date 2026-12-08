@@ -195,7 +195,7 @@ enum Smoke {
             print("smoke failed: \(error.localizedDescription)")
             return 1
         }
-        // Reverse pairing (§18.3): the NEWCOMER mints the code, the
+        // Reverse pairing (§17.1): the NEWCOMER mints the code, the
         // HOLDER answers it, the newcomer confirms and joins. This is
         // the exact path the onboarding screen drives.
         do {
@@ -239,7 +239,7 @@ enum Smoke {
                 catch { print("    join error: \(error)") }
                 check("newcomer joined the account", newcomer.identity != nil && newcomer.relay?.account != nil)
 
-                // Mirror backfill (§15.8): the newcomer's first fetch
+                // Mirror backfill (§15.9): the newcomer's first fetch
                 // asks siblings for everything since its watermark
                 // (zero); the holder answers with its letters.
                 _ = try? await newcomer.fetchOnce()
@@ -277,7 +277,7 @@ enum Smoke {
                 check("newcomer downloaded verified avatar bytes",
                       newcomer.relay?.account?.avatarData != nil)
 
-                // Read state mirrors to the sibling (§15.8): with the
+                // Read state mirrors to the sibling (§15.9): with the
                 // conversation closed, a letter arrives and raises the
                 // holder's badge; the holder's read then clears the
                 // newcomer's badge and earns the account's own letters

@@ -123,7 +123,7 @@ extension AppModel {
         vault.save()
     }
 
-    // MARK: Pairing (§18.3) — this device holds the account and provisions another.
+    // MARK: Pairing (§17.1) — this device holds the account and provisions another.
 
     struct PairingSession {
         let code: String
@@ -163,7 +163,7 @@ extension AppModel {
                                   encryptionSpki: info["encryption_spki"] as? String ?? "")
     }
 
-    /// Seals the account root to the requesting device and answers (§18.3).
+    /// Seals the account root to the requesting device and answers (§17.1).
     func pairingApprove(_ session: PairingSession, _ request: PairingRequestInfo) async throws {
         guard let relay = relay, let id = identity, relay.account != nil else { return }
         let b = try await RelayTransport.control(id, relay.info, relay.url, Op.lookup, ["address": addressOf(relay)])
@@ -219,7 +219,7 @@ extension AppModel {
     }
 }
 
-// MARK: - Linking this device to an existing account (§18.3, new-device side)
+// MARK: - Linking this device to an existing account (§17.1, new-device side)
 
 extension AppModel {
     struct LinkProbe {
@@ -235,7 +235,7 @@ extension AppModel {
 
     /// New device, before approval: recover the secret from the code,
     /// verify the relay and the beacon, and hold fresh device keys in
-    /// memory. Nothing is persisted (§18.3).
+    /// memory. Nothing is persisted (§17.1).
     func linkProbe(hostInput: String, code: String) async throws -> LinkProbe {
         let key = try Core.callObject("pairing_key", ["code": code])
         let base = RelayTransport.normalizeUrl(hostInput)
@@ -267,7 +267,7 @@ extension AppModel {
 
     /// New device, after approval: publish the request, wait for the
     /// sealed account root, adopt the identity, register this device
-    /// with fresh prekeys, and persist the relay (§18.3).
+    /// with fresh prekeys, and persist the relay (§17.1).
     func linkComplete(_ p: LinkProbe, onStep: @escaping (String) -> Void) async throws {
         onStep("Asking the other device…")
         let device = p.device
@@ -457,7 +457,7 @@ extension AppModel {
     }
 }
 
-// MARK: - Reverse pairing (§18.3, both directions)
+// MARK: - Reverse pairing (§17.1, both directions)
 
 extension AppModel {
     /// Newcomer side: mint a code locally (no account, no relay call)

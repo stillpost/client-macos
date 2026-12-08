@@ -43,7 +43,7 @@ final class AppModel {
     var settingsCategory = "profile"
     /// Last mirror outcome, for smoke tests and debugging.
     var lastMirrorNote: String?
-    /// Relays this session already asked for a mirror backfill (§15.8),
+    /// Relays this session already asked for a mirror backfill (§15.9),
     /// in memory like the web client's backfillDone set.
     var backfillDone: Set<String> = []
     /// Last profile-sweep time per relay (§31.7), in memory.
@@ -165,7 +165,7 @@ final class AppModel {
     }
 
     /// This account's OTHER devices that hold fresh prekeys, for mirror
-    /// and pack copies (§15.8).
+    /// and pack copies (§15.9).
     func siblingDevices() async throws -> [(device_id: String, prekey_spki: String)] {
         guard let relay = relay, let id = identity else { return [] }
         let b = try await RelayTransport.control(id, relay.info, relay.url, Op.lookup, ["address": addressOf(relay)])
@@ -177,7 +177,7 @@ final class AppModel {
     }
 
     /// Clears the unread count when a conversation is opened, and tells
-    /// the account's other devices how far this one read (§15.8): the
+    /// the account's other devices how far this one read (§15.9): the
     /// web's badge drops and its letters earn their ticks without
     /// waiting for a wire receipt.
     func clearUnread(address: String) {
@@ -749,7 +749,7 @@ final class AppModel {
                 if let ski = msg["prekey_ski"] as? String {
                     vault.relays[relayIndex].account?.prekeys.removeAll { $0.ski == ski }
                 }
-                // Device mirror (§15.8): state from a sibling device,
+                // Device mirror (§15.9): state from a sibling device,
                 // not a letter. Apply and ack.
                 if msg["content_type"] as? Int == Self.ctDeviceMirror {
                     if let body = msg["body"] as? String { await applyMirror(bodyHex: body) }
