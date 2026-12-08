@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    # The full build is the test: scripts/build-app.sh compiles the Rust
+    # cores, links the app bundle, and runs the headless smoke round trip.
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: client-macos
+      - uses: actions/checkout@v4
+        with:
+          repository: stillpost/protocol
+          path: protocol
+      - uses: actions/checkout@v4
+        with:
+          repository: stillpost/client-core
+          path: client-core
+      - uses: actions/checkout@v4
+        with:
+          repository: stillpost/client-web
+          path: client-web
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            protocol
+            client-core
+      - run: cd client-macos && ./Scripts/build-app.sh
