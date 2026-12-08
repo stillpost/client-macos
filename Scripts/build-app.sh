@@ -13,7 +13,7 @@ cargo build --release --manifest-path ../client-core/Cargo.toml
 cp ../client-core/target/release/libspt_client_core.a Sources/SPCore/libspt_client_core.a
 
 echo "== app (swift build, release) =="
-swift build -c release 2>&1 | tail -1
+swift build -c release
 
 APP=build/Stillpost.app
 rm -rf "$APP"
