@@ -9,7 +9,7 @@ jobs:
   build:
     # The full build is the test: scripts/build-app.sh compiles the Rust
     # cores, links the app bundle, and runs the headless smoke round trip.
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
         with:
