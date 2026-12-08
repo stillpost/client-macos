@@ -107,19 +107,39 @@ struct Vault: Codable {
 
     static func load() -> Vault {
         var v = Vault()
+        // Tests and smoke runs point dir at a temp directory; those stay on
+        // plain files so they can never touch a real user's Keychain.
+        if let dir = v.dir, dir != Vault.defaultDir() {
+            guard let data = try? Data(contentsOf: dir.appendingPathComponent("vault.json"), options: .mappedIfSafe),
+                  var loaded = try? JSONDecoder().decode(Vault.self, from: data) else { return v }
+            Self.dropResidue(&loaded)
+            return loaded
+        }
+        // The vault lives in the Keychain; a leftover plaintext vault.json
+        // from before the migration is imported once and then removed.
+        if let data = KeychainVault.read(), var loaded = try? JSONDecoder().decode(Vault.self, from: data) {
+            Self.dropResidue(&loaded)
+            return loaded
+        }
         guard let dir = v.dir,
               let data = try? Data(contentsOf: dir.appendingPathComponent("vault.json"), options: .mappedIfSafe),
               var loaded = try? JSONDecoder().decode(Vault.self, from: data) else { return v }
-        // Control letters once landed as empty received bubbles (a
-        // rendering bug since fixed); drop the stored residue: a real
-        // letter always has text or an attachment, in either direction,
-        // unless it was withdrawn.
+        Self.dropResidue(&loaded)
+        var migrated = loaded
+        migrated.save()
+        return migrated
+    }
+
+    /// Control letters once landed as empty received bubbles (a
+    /// rendering bug since fixed); drop the stored residue: a real
+    /// letter always has text or an attachment, in either direction,
+    /// unless it was withdrawn.
+    private static func dropResidue(_ loaded: inout Vault) {
         for (id, var conv) in loaded.conversations {
             let before = conv.messages.count
             conv.messages.removeAll { $0.text.isEmpty && $0.attachment == nil && $0.retracted != true }
             if conv.messages.count != before { loaded.conversations[id] = conv }
         }
-        return loaded
     }
 
     /** Wipes every local secret and record: identity, relays, contacts,
@@ -133,15 +153,31 @@ struct Vault: Codable {
 
     func save() {
         guard let dir else { return }
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(self) {
-            try? data.write(to: dir.appendingPathComponent("vault.json"), options: [.atomic, .completeFileProtection])
+        // Temp-dir vaults (tests, smoke) stay on plain files.
+        if dir != Vault.defaultDir() {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            if let data = try? JSONEncoder().encode(self) {
+                try? data.write(to: dir.appendingPathComponent("vault.json"), options: [.atomic, .completeFileProtection])
+            }
+            return
         }
+        guard let data = try? JSONEncoder().encode(self), KeychainVault.write(data) else {
+            // Keychain refused: keep the plaintext file rather than lose
+            // the account. A failed write is the one case where the old
+            // storage stays authoritative.
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            if let data = try? JSONEncoder().encode(self) {
+                try? data.write(to: dir.appendingPathComponent("vault.json"), options: [.atomic, .completeFileProtection])
+            }
+            return
+        }
+        // The Keychain now holds the vault; the legacy plaintext file,
+        // if any, must not linger.
+        try? FileManager.default.removeItem(at: dir.appendingPathComponent("vault.json"))
     }
 }
 
 // Persistence note (§5 platform commitments): the vault holds root and
-// signing seeds — the account itself. Complete file protection encrypts
-// it at rest until first unlock, but the Keychain (Secure Enclave-backed
-// where available) is where these seeds belong; moving them there is the
-// next milestone's first commit, before anything public ships.
+// signing seeds — the account itself. It now lives in the Keychain
+// (Keychain.swift) with `.completeFileProtection` kept only as the
+// fallback for tests and for the rare case the Keychain refuses a write.
