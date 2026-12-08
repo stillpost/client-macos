@@ -785,10 +785,9 @@ struct AboutPane: View {
             sectionTitle("About", theme)
             let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
             kv("App", "Stillpost for macOS \(appVersion)", theme)
+            kv("Protocol", "SPT/1.1", theme)
             kv("Protocol core", "stillpost-core \(Core.version) · ABI \(Core.abiVersion)", theme)
             kv("License", "Apache License 2.0", theme)
-            Text("Relay services").font(.caption).foregroundColor(theme.secondary)
-            ProtocolBadges(capabilities: model.relay?.info.capabilities, showClient: true, theme: theme)
             Link("Source and license", destination: URL(string: "https://github.com/stillpost/client-macos/blob/main/LICENSE")!)
                 .font(.callout)
             note("No webview, no third-party network calls, no analytics. Keys live on this device; the relay sees only opaque ciphertext.", theme)
