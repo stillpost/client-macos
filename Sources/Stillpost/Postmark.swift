@@ -53,7 +53,16 @@ struct PostmarkView: View {
     private var waves: Int { 3 + (Int(bytes[3]) % 3) }
     private var freq: Double { Double(2 + (Int(bytes[4]) % 3)) }
     private var dots: [Bool] {
-        (0..<9).map { i in ((bytes[5 + (i >> 3)] >> (i & 7)) & 1) == 1 || i == 4 }
+        // Fully explicit: this one-liner tripped the type-checker's time
+        // limit under a clean build.
+        var out: [Bool] = []
+        out.reserveCapacity(9)
+        for i: Int in 0..<9 {
+            let byte: UInt8 = bytes[5 + (i >> 3)]
+            let bit: UInt8 = (byte >> UInt8(i & 7)) & 1
+            out.append(bit == 1 || i == 4)
+        }
+        return out
     }
 
     var body: some View {
