@@ -158,7 +158,7 @@ extension AppModel {
         guard let relay = relay, let id = identity else { return nil }
         let read = try await RelayTransport.control(id, relay.info, relay.url, Op.pairingRead, ["beacon_key": session.beaconKey])
         guard let request = read["request"] as? String else { return nil }
-        let info = try Core.callObject("pairing_request_read", ["request": request])
+        let info = try Core.callObject("pairing_request_read", ["request": request, "code": session.code])
         return PairingRequestInfo(deviceLabel: info["device_id"] as? String ?? "new device",
                                   encryptionSpki: info["encryption_spki"] as? String ?? "")
     }
@@ -271,7 +271,7 @@ extension AppModel {
     func linkComplete(_ p: LinkProbe, onStep: @escaping (String) -> Void) async throws {
         onStep("Asking the other device…")
         let device = p.device
-        let request = try Core.callObject("pairing_request_new", ["identity": device, "now": Int(Date().timeIntervalSince1970)])["request"] as? String ?? ""
+        let request = try Core.callObject("pairing_request_new", ["identity": device, "code": p.code, "now": Int(Date().timeIntervalSince1970)])["request"] as? String ?? ""
                 _ = try await RelayTransport.controlDevice(device, p.info, p.url, Op.pairingWrite,
                                              ["beacon_key": p.beaconKey, "request": request])
 
