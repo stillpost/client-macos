@@ -327,10 +327,12 @@ final class PlayerDelegate: NSObject, AVAudioPlayerDelegate {
     func unregister(_ p: VoicePlayer) { boxes.removeValue(forKey: p.id) }
 
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        boxes = boxes.filter { $0.value.base != nil }
-        for (_, box) in boxes where box.base?.player === player {
-            let p = box.base
-            Task { @MainActor in p?.finished() }
+        // The delegate fires on the main actor; say so for the compiler.
+        MainActor.assumeIsolated {
+            boxes = boxes.filter { $0.value.base != nil }
+            for (_, box) in boxes where box.base?.player === player {
+                box.base?.finished()
+            }
         }
     }
 }

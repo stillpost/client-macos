@@ -58,67 +58,74 @@ struct PostmarkView: View {
 
     var body: some View {
         Canvas { context, canvasSize in
-            let s = canvasSize.width / 100
-            let sheet = Color(nsColor: .windowBackgroundColor)
-            // Rounded-square sheet, like the web's clip rect rx=22. At
-            // stamp size (under 24pt) the sheet, ticks and waves turn to
-            // mud, so small marks draw ring and dots only.
-            if size >= 24 {
-                let sheetRect = CGRect(x: 0, y: 0, width: 100 * s, height: 100 * s)
-                context.fill(Path(roundedRect: sheetRect, cornerRadius: 22 * s), with: .color(sheet))
-            }
-
-            if size >= 24 {
-                // Wavy cancellation lines: run through the ring and off right.
-                let gap = 44 / Double(waves + 1)
-                for w in 0..<waves {
-                    let y0 = 28 + gap * Double(w + 1)
-                    let amp = 1.6 + Double(Int(bytes[8 + w]) % 4) * 0.7
-                    let phase = (Double(bytes[12 + w]) / 255) * .pi * 2
-                    var path = Path()
-                    var first = true
-                    var x = 30.0
-                    while x <= 100 {
-                        let y = y0 + sin((x / 100) * .pi * 2 * freq + phase) * amp
-                        let p = CGPoint(x: x * s, y: y * s)
-                        if first { path.move(to: p); first = false } else { path.addLine(to: p) }
-                        x += 2
-                    }
-                    context.stroke(path, with: .color(waveInk), style: StrokeStyle(lineWidth: 3 * s, lineCap: .round))
-                }
-            }
-
-            let center = CGPoint(x: 40 * s, y: 50 * s)
-            // Outer ring (sheet-filled so waves pass behind it), inner ring.
-            context.stroke(Path(ellipseIn: CGRect(x: center.x - 27 * s, y: center.y - 27 * s, width: 54 * s, height: 54 * s)),
-                           with: .color(ink), lineWidth: 3.5 * s)
-            context.fill(Path(ellipseIn: CGRect(x: center.x - 27 * s, y: center.y - 27 * s, width: 54 * s, height: 54 * s)), with: .color(sheet))
-            context.stroke(Path(ellipseIn: CGRect(x: center.x - 27 * s, y: center.y - 27 * s, width: 54 * s, height: 54 * s)),
-                           with: .color(ink), lineWidth: 3.5 * s)
-            context.stroke(Path(ellipseIn: CGRect(x: center.x - 20 * s, y: center.y - 20 * s, width: 40 * s, height: 40 * s)),
-                           with: .color(ink.opacity(0.6)), lineWidth: 1.5 * s)
-            // Tick marks around the ring (legible sizes only).
-            for i in 0..<(size >= 24 ? ticks : 0) {
-                let a = ((tickAngle + (360 / Double(ticks)) * Double(i)) * .pi) / 180
-                let p1 = CGPoint(x: center.x + cos(a) * 21.5 * s, y: center.y + sin(a) * 21.5 * s)
-                let p2 = CGPoint(x: center.x + cos(a) * 25 * s, y: center.y + sin(a) * 25 * s)
-                var line = Path()
-                line.move(to: p1)
-                line.addLine(to: p2)
-                context.stroke(line, with: .color(ink), lineWidth: 1.6 * s)
-            }
-            // Ink dots inside the ring.
-            for (i, on) in dots.enumerated() where on {
-                let d = CGRect(x: (33 + CGFloat(i % 3) * 7 - 2.4) * s,
-                               y: (43 + CGFloat(i / 3) * 7 - 2.4) * s,
-                               width: 4.8 * s, height: 4.8 * s)
-                context.fill(Path(ellipseIn: d), with: .color(ink))
-            }
+            drawStamp(&context, canvasSize: canvasSize)
         }
         .aspectRatio(1, contentMode: .fit)
         .frame(width: size, height: size)
         .clipShape(size >= 24 ? AnyShape(RoundedRectangle(cornerRadius: size * 0.22)) : AnyShape(Circle()))
         .accessibilityHidden(true)
+    }
+
+    /// The whole stamp, extracted from the Canvas closure: the compiler
+    /// cannot type-check that body in one expression, and a clean build
+    /// (CI) trips the limit even though incremental builds never re-check
+    /// it.
+    private func drawStamp(_ context: inout GraphicsContext, canvasSize: CGSize) {
+        let s = canvasSize.width / 100
+        let sheet = Color(nsColor: .windowBackgroundColor)
+        // Rounded-square sheet, like the web's clip rect rx=22. At
+        // stamp size (under 24pt) the sheet, ticks and waves turn to
+        // mud, so small marks draw ring and dots only.
+        if size >= 24 {
+            let sheetRect = CGRect(x: 0, y: 0, width: 100 * s, height: 100 * s)
+            context.fill(Path(roundedRect: sheetRect, cornerRadius: 22 * s), with: .color(sheet))
+        }
+
+        if size >= 24 {
+            // Wavy cancellation lines: run through the ring and off right.
+            let gap = 44 / Double(waves + 1)
+            for w in 0..<waves {
+                let y0 = 28 + gap * Double(w + 1)
+                let amp = 1.6 + Double(Int(bytes[8 + w]) % 4) * 0.7
+                let phase = (Double(bytes[12 + w]) / 255) * .pi * 2
+                var path = Path()
+                var first = true
+                var x: Double = 30.0
+                while x <= 100 {
+                    let y = y0 + sin((x / 100) * .pi * 2 * freq + phase) * amp
+                    let p = CGPoint(x: x * s, y: y * s)
+                    if first { path.move(to: p); first = false } else { path.addLine(to: p) }
+                    x += 2
+                }
+                context.stroke(path, with: .color(waveInk), style: StrokeStyle(lineWidth: 3 * s, lineCap: .round))
+            }
+        }
+
+        let center = CGPoint(x: 40 * s, y: 50 * s)
+        // Outer ring (sheet-filled so waves pass behind it), inner ring.
+        let outer = CGRect(x: center.x - 27 * s, y: center.y - 27 * s, width: 54 * s, height: 54 * s)
+        let inner = CGRect(x: center.x - 20 * s, y: center.y - 20 * s, width: 40 * s, height: 40 * s)
+        context.stroke(Path(ellipseIn: outer), with: .color(ink), lineWidth: 3.5 * s)
+        context.fill(Path(ellipseIn: outer), with: .color(sheet))
+        context.stroke(Path(ellipseIn: outer), with: .color(ink), lineWidth: 3.5 * s)
+        context.stroke(Path(ellipseIn: inner), with: .color(ink.opacity(0.6)), lineWidth: 1.5 * s)
+        // Tick marks around the ring (legible sizes only).
+        for i in 0..<(size >= 24 ? ticks : 0) {
+            let a = ((tickAngle + (360 / Double(ticks)) * Double(i)) * .pi) / 180
+            let p1 = CGPoint(x: center.x + cos(a) * 21.5 * s, y: center.y + sin(a) * 21.5 * s)
+            let p2 = CGPoint(x: center.x + cos(a) * 25 * s, y: center.y + sin(a) * 25 * s)
+            var line = Path()
+            line.move(to: p1)
+            line.addLine(to: p2)
+            context.stroke(line, with: .color(ink), lineWidth: 1.6 * s)
+        }
+        // Ink dots inside the ring.
+        for (i, on) in dots.enumerated() where on {
+            let d = CGRect(x: (33 + CGFloat(i % 3) * 7 - 2.4) * s,
+                           y: (43 + CGFloat(i / 3) * 7 - 2.4) * s,
+                           width: 4.8 * s, height: 4.8 * s)
+            context.fill(Path(ellipseIn: d), with: .color(ink))
+        }
     }
 }
 
