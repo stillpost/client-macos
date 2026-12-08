@@ -2,3 +2,4 @@
 build/
 data/
 Sources/SPCore/*.a
+AppIcon.icns
