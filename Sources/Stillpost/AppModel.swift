@@ -87,7 +87,7 @@ final class AppModel {
         calls.model = self
     }
 
-    /// SPT/1.1 §2.3: set when the local vault's state ladder is newer than
+    /// SPT/1.1 §3.3: set when the local vault's state ladder is newer than
     /// this build supports; the UI blocks with an update notice instead of
     /// opening (and possibly corrupting) future storage.
     var stateRefusal: String?

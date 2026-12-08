@@ -129,7 +129,7 @@ struct RootView: View {
     }
 }
 
-/// SPT/1.1 §2.3: full-screen notice shown instead of the app when the local
+/// SPT/1.1 §3.3: full-screen notice shown instead of the app when the local
 /// vault was written by a newer build. Nothing else renders; the stored data
 /// stays untouched.
 struct StateRefusalView: View {

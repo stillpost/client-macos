@@ -96,7 +96,7 @@ struct Vault: Codable {
     var orphanChains: [OrphanChain] = []
     /// Group letters held for chains that have not arrived yet.
     var heldTexts: [HeldText] = []
-    /// SPT/1.1 §2.1 state ladder: absent = 0 (pre-field vault), 1 = current
+    /// SPT/1.1 §3.1 state ladder: absent = 0 (pre-field vault), 1 = current
     /// Boletus baseline. A value above `currentStateVersion` refuses to open
     /// (loud downgrade refusal, never silent reinterpretation).
     var stateVersion: Int?
@@ -149,7 +149,7 @@ struct Vault: Codable {
         return migrated
     }
 
-    /// SPT/1.1 §2.1/§2.3: vaults from the future refuse to open. The flag is
+    /// SPT/1.1 §3.1/§3.3: vaults from the future refuse to open. The flag is
     /// transient; the stored bytes stay untouched until a newer app opens
     /// them or the user restores from a container.
     private static func stateCheck(_ loaded: inout Vault) {
