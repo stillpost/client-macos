@@ -63,18 +63,22 @@ final class LiveStream: NSObject {
 
     private func receiveLoop(_ task: URLSessionWebSocketTask) {
         task.receive { [weak self] result in
-            guard let self, self.running, self.task === task else { return }
-            switch result {
-            case let .success(.data(data)):
-                if ProcessInfo.processInfo.environment["SP_DEBUG"] != nil { print("    [stream] frame \(data.count)B") }
-                Task {
-                    await self.handle(data)
+            // The receive callback runs off the main actor; every touch of
+            // our state below is main-actor, so hop first.
+            Task { @MainActor [weak self] in
+                guard let self, self.running, self.task === task else { return }
+                switch result {
+                case let .success(.data(data)):
+                    if ProcessInfo.processInfo.environment["SP_DEBUG"] != nil { print("    [stream] frame \(data.count)B") }
+                    Task {
+                        await self.handle(data)
+                        self.receiveLoop(task)
+                    }
+                case .success:
                     self.receiveLoop(task)
+                case .failure:
+                    self.reconnect()
                 }
-            case .success:
-                self.receiveLoop(task)
-            case .failure:
-                self.reconnect()
             }
         }
     }

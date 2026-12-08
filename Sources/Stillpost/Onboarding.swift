@@ -11,6 +11,17 @@ struct OnboardingView: View {
     @State private var fingerprint = ""
     @State private var foundHost = ""
     @State private var foundCapabilities: [Int]?
+
+    private func doLookup() async {
+        busy = true; error = ""
+        do {
+            let found = try await RelayTransport.fetchDescriptor(RelayTransport.normalizeUrl(host))
+            fingerprint = found.info.root_fingerprint
+            foundHost = found.host
+            foundCapabilities = found.info.capabilities
+        } catch let err { self.error = errorText(err) }
+        busy = false
+    }
     @State private var useHandle = false
     @State private var busy = false
     @State private var stepText = ""
@@ -44,16 +55,7 @@ struct OnboardingView: View {
                         .overlay(RoundedRectangle(cornerRadius: 8).stroke(theme.secondary.opacity(0.25), lineWidth: 1))
                     HStack {
                         Button {
-                            Task {
-                                busy = true; error = ""
-                                do {
-                                    let found = try await RelayTransport.fetchDescriptor(RelayTransport.normalizeUrl(host))
-                                    fingerprint = found.info.root_fingerprint
-                                    foundHost = found.host
-                                    foundCapabilities = found.info.capabilities
-                                } catch let err { self.error = errorText(err) }
-                                busy = false
-                            }
+                            Task { await doLookup() }
                         } label: {
                             HStack(spacing: 8) {
                                 if busy { ProgressView().controlSize(.small) }
@@ -66,6 +68,29 @@ struct OnboardingView: View {
                         .disabled(busy || host.isEmpty)
                         Spacer()
                     }
+                    Divider().background(theme.secondary.opacity(0.3))
+                    Text("Or start on a public relay").font(.caption).foregroundColor(theme.secondary)
+                    ForEach(PublicRelays.list, id: \.host) { r in
+                        Button {
+                            host = r.host
+                            Task { await doLookup() }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text(r.name).font(.callout.weight(.medium)).foregroundColor(theme.text)
+                                Text(r.host).fontDesign(.monospaced).font(.caption).foregroundColor(theme.secondary)
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.caption2).foregroundColor(theme.secondary)
+                            }
+                            .padding(.horizontal, 12).padding(.vertical, 9)
+                            .background(theme.field)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(theme.secondary.opacity(0.25), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(busy)
+                    }
+                    Text("These are run by others. Whichever you pick, its fingerprint is shown before you trust it.")
+                        .font(.caption).foregroundColor(theme.secondary)
                 }
             } else {
                 VStack(alignment: .leading, spacing: 10) {

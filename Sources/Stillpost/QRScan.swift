@@ -10,7 +10,7 @@ import SwiftUI
 /// stillpost://pair?host=...&code=..., or the web form carrying
 /// #pair=...&code=... in its hash.
 func parsePairPayload(_ raw: String) -> (host: String, code: String)? {
-    var pattern = "(?:#pair=|stillpost://pair\\?host=)([^&]*)&code=([^&\\s]+)"
+    let pattern = "(?:#pair=|stillpost://pair\\?host=)([^&]*)&code=([^&\\s]+)"
     guard let m = try? NSRegularExpression(pattern: pattern) else { return nil }
     let range = NSRange(raw.startIndex..., in: raw)
     guard let hit = m.firstMatch(in: raw, range: range) else { return nil }

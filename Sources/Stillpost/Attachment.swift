@@ -86,8 +86,8 @@ enum Attachment {
         var dst = Data(count: data.count + data.count / 2 + 64)
         let cap = dst.count
         let written = dst.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) -> Int in
-            data.withUnsafeBytes { (sbp: UnsafePointer<UInt8>) -> Int in
-                compression_encode_buffer(raw.bindMemory(to: UInt8.self).baseAddress!, cap, sbp, data.count, nil, COMPRESSION_ZLIB)
+            data.withUnsafeBytes { (sbp: UnsafeRawBufferPointer) -> Int in
+                compression_encode_buffer(raw.bindMemory(to: UInt8.self).baseAddress!, cap, sbp.bindMemory(to: UInt8.self).baseAddress!, data.count, nil, COMPRESSION_ZLIB)
             }
         }
         guard written > 0 else { return nil }
@@ -101,8 +101,8 @@ enum Attachment {
         while true {
             let cap = dst.count
             let n = dst.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) -> Int in
-                data.withUnsafeBytes { (sbp: UnsafePointer<UInt8>) -> Int in
-                    compression_decode_buffer(raw.bindMemory(to: UInt8.self).baseAddress!, cap, sbp, data.count, nil, COMPRESSION_ZLIB)
+                data.withUnsafeBytes { (sbp: UnsafeRawBufferPointer) -> Int in
+                    compression_decode_buffer(raw.bindMemory(to: UInt8.self).baseAddress!, cap, sbp.bindMemory(to: UInt8.self).baseAddress!, data.count, nil, COMPRESSION_ZLIB)
                 }
             }
             if n > 0 { return dst.prefix(n) }
@@ -112,7 +112,7 @@ enum Attachment {
     }
 
     static func crc32(_ data: Data) -> UInt32 {
-        var table: [UInt32] = (0..<256).map { i -> UInt32 in
+        let table: [UInt32] = (0..<256).map { i -> UInt32 in
             var c = UInt32(i)
             for _ in 0..<8 { c = (c & 1) == 1 ? 0xEDB88320 ^ (c >> 1) : c >> 1 }
             return c

@@ -5,12 +5,21 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 echo "== core (cargo, release) =="
+# Build the cores at the app's deployment target (macOS 14), so the
+# linker never warns about objects built for a newer macOS.
+export MACOSX_DEPLOYMENT_TARGET=14.0
+# Build libopus from audiopus_sys's bundled source via cmake, not from a
+# system Homebrew install: hermetic builds (CI has no Homebrew opus at a
+# pinned version) and objects carry the app's deployment target.
+export OPUS_NO_PKG_CONFIG=1
+export CMAKE_POLICY_VERSION_MINIMUM=3.5
 cargo build --release --manifest-path ../protocol/Cargo.toml
-cp ../protocol/target/release/libstillpost_core.a Sources/SPCore/libstillpost_core.a
+mkdir -p Libs
+cp ../protocol/target/release/libstillpost_core.a Libs/libstillpost_core.a
 
 echo "== client-core (cargo, release) =="
 cargo build --release --manifest-path ../client-core/Cargo.toml
-cp ../client-core/target/release/libspt_client_core.a Sources/SPCore/libspt_client_core.a
+cp ../client-core/target/release/libspt_client_core.a Libs/libspt_client_core.a
 
 echo "== app (swift build, release) =="
 swift build -c release

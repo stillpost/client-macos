@@ -615,7 +615,7 @@ final class AppModel {
         let n = Int(raw[3])
         guard n > 0, 4 + n <= raw.count else { return }
         let targetId = Self.hex(raw[4..<4 + n])
-        var o = 4 + n
+        let o = 4 + n
         guard let mine = identity?.account_id else { return }
         for (addr, var conv) in vault.conversations {
             guard let i = conv.messages.firstIndex(where: { $0.id == targetId }) else { continue }
@@ -838,6 +838,7 @@ final class AppModel {
                     }
                     ref.status = "remote"
                     remote = ref
+                    let downloadRef = ref
                     // Small images and voice notes download on arrival,
                     // like the web's auto-fetch (8 MiB cap). The bytes
                     // land in the attachment cache; the bubble finds
@@ -847,9 +848,9 @@ final class AppModel {
                        let fid = manifest["file_id"] as? String,
                        let aid = identity {
                         let relays = vault.relays.filter { $0.account != nil }
-                        Task { [weak self] in
-                            guard let self, AttachmentCache.load(fid) == nil else { return }
-                            if let bytes = try? await Attachment.download(aid, relays, ref, onProgress: { _ in }) {
+                        Task {
+                            guard AttachmentCache.load(fid) == nil else { return }
+                            if let bytes = try? await Attachment.download(aid, relays, downloadRef, onProgress: { _ in }) {
                                 AttachmentCache.store(fid, bytes)
                             }
                         }
@@ -977,7 +978,6 @@ enum Backup {
         guard let id = vault.identity else {
             throw RelayError.unreachable("Create your account before exporting a backup.")
         }
-        let hostOf = Dictionary(uniqueKeysWithValues: vault.relays.map { ($0.id, $0.host) })
         let contacts = vault.contacts.values.map { c -> [String: Any] in
             var d: [String: Any] = [
                 "account_id": c.accountId,

@@ -122,7 +122,7 @@ struct Vault: Codable {
     }
 
     static func load() -> Vault {
-        var v = Vault()
+        let v = Vault()
         // Tests and smoke runs point dir at a temp directory; those stay on
         // plain files so they can never touch a real user's Keychain.
         if let dir = v.dir, dir != Vault.defaultDir() {
@@ -144,7 +144,7 @@ struct Vault: Codable {
               var loaded = try? JSONDecoder().decode(Vault.self, from: data) else { return v }
         Self.dropResidue(&loaded)
         Self.stateCheck(&loaded)
-        var migrated = loaded
+        let migrated = loaded
         migrated.save()
         return migrated
     }

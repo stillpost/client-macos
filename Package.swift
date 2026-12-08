@@ -1,7 +1,7 @@
 // swift-tools-version:5.9
 // Stillpost for macOS. SPCore wraps the Rust protocol core's C ABI; the
-// static library is linked by convention from SPCore's own directory
-// (Sources/SPCore/libstillpost_core.a), built by Scripts/build-app.sh.
+// static libraries are linked from Libs/, copied there by
+// Scripts/build-app.sh.
 import PackageDescription
 
 let package = Package(
@@ -13,10 +13,10 @@ let package = Package(
             name: "Stillpost",
             dependencies: ["SPCore"],
             linkerSettings: [
-                // The core's static library, copied next to this package
-                // by Scripts/build-app.sh; Sources/SPCore is excluded from
-                // compilation, so the .a ships there and only links here.
-                .unsafeFlags(["-L", "Sources/SPCore"]),
+                // The core's static library, copied into Libs/ by
+                // Scripts/build-app.sh. Libs/ sits outside the Sources tree
+                // so SwiftPM never treats the .a as an unhandled source.
+                .unsafeFlags(["-L", "Libs"]),
                 .linkedLibrary("stillpost_core"),
                 .linkedLibrary("spt_client_core"),
             ]

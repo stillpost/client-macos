@@ -173,7 +173,7 @@ enum Packs {
     /// manifest carries `sticker: true`, so old clients show a plain
     /// image. Makes sure the ciphertext sits on the conversation's relay.
     @MainActor static func sendSticker(_ model: AppModel, convId: String, packId: String, itemName: String) async {
-        guard let conv = model.vault.conversations[convId],
+        guard model.vault.conversations[convId] != nil,
               let pack = model.vault.packs.first(where: { $0.id == packId }),
               let idx = pack.items.firstIndex(where: { $0.name == itemName }),
               let relay = model.relay, let id = model.identity else { return }

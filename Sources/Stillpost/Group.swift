@@ -195,7 +195,7 @@ extension AppModel {
 
     func removeFromGroup(_ groupId: String, member: GroupMember) async throws {
         guard var g = vault.groups[groupId] else { return }
-        var members = g.state.members.filter { $0.account_id != member.account_id }
+        let members = g.state.members.filter { $0.account_id != member.account_id }
         guard members.count != g.state.members.count else { return }
         try await commitState(&g, next: (nil, members))
     }

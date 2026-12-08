@@ -181,7 +181,7 @@ final class AacSink {
         guard let file = extFile, buffer.frameLength > 0,
               let ints = buffer.int16ChannelData?[0] else { return }
         var list = AudioBufferList(mNumberBuffers: 1, mBuffers: (AudioBuffer(mNumberChannels: 1, mDataByteSize: buffer.frameLength * 2, mData: UnsafeMutableRawPointer(mutating: ints))))
-        var frames = UInt32(buffer.frameLength)
+        let frames = UInt32(buffer.frameLength)
         _ = withUnsafeMutablePointer(to: &list) { ptr in
             ExtAudioFileWrite(file, frames, ptr)
         }

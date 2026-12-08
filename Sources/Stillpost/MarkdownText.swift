@@ -69,7 +69,7 @@ struct MarkdownText: View {
 
     private var blocks: [Block] {
         var out: [Block] = []
-        var lines = text.components(separatedBy: "\n")
+        let lines = text.components(separatedBy: "\n")
         var i = 0
         while i < lines.count {
             let line = lines[i]
@@ -103,7 +103,14 @@ struct MarkdownText: View {
                 var items: [(String, String)] = []
                 while i < lines.count, isListItem(lines[i]) {
                     let l = lines[i]
-                    let marker = l.hasPrefix("- ") || l.hasPrefix("* ") ? "•" : "\(orderedNumber(l))."
+                    let marker: String
+                    if l.hasPrefix("- ") || l.hasPrefix("* ") {
+                        marker = "•"
+                    } else if let n = orderedNumber(l) {
+                        marker = "\(n)."
+                    } else {
+                        marker = "•"
+                    }
                     let text = orderedNumber(l) != nil ? String(l.dropFirst(3)) : String(l.dropFirst(2))
                     items.append((marker, text))
                     i += 1
