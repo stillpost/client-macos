@@ -15,8 +15,9 @@ enum ProtocolRegistry {
         3: "PRIMARY_RELAY",
     ]
 
-    /// Capability codes this client implements. Grows as slices land.
-    static let clientCapabilities: [Int] = [1, 2]
+    /// Capability codes this client implements. Grows as slices land;
+    /// 3 (PRIMARY_RELAY) rode in with the §9 publish/parse work.
+    static let clientCapabilities: [Int] = [1, 2, 3]
 
     static func name(_ code: Int) -> String {
         names[code] ?? "capability \(code)"
@@ -57,11 +58,12 @@ struct ProtocolBadges: View {
             HStack(spacing: 6) {
                 ForEach(ProtocolRegistry.badgeChips(capabilities)) { chip in
                     HStack(spacing: 4) {
-                        if !chip.wire {
-                            Image(systemName: chip.used ? "checkmark" : "xmark")
-                                .font(.system(size: 8, weight: .bold))
-                                .foregroundColor(chip.used ? .green : theme.secondary)
-                        }
+                        // §2.4: the icon marks what this client will use.
+                        // The wire identifier is always in use, so it
+                        // carries the check too.
+                        Image(systemName: chip.used ? "checkmark" : "xmark")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundColor(chip.used ? .green : theme.secondary)
                         Text(chip.name)
                             .font(.caption.monospaced())
                             .foregroundColor(chip.used || chip.wire ? theme.text : theme.secondary)
@@ -70,7 +72,7 @@ struct ProtocolBadges: View {
                     .padding(.vertical, 2)
                     .background(
                         Capsule().stroke(
-                            chip.used && !chip.wire ? Color.green.opacity(0.45) : theme.secondary.opacity(0.3),
+                            chip.used ? Color.green.opacity(0.45) : theme.secondary.opacity(0.3),
                             lineWidth: 1,
                         )
                     )

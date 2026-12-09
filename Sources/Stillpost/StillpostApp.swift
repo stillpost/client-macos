@@ -1,12 +1,33 @@
 // Stillpost for macOS. The SwiftUI scene wires the WhatsApp-shaped
 // shell; the model and the core do the rest.
 
+import AppKit
 import SwiftUI
 import SPCore
 
 @MainActor let appModel = AppModel()
 
+/// macOS lifecycle: closing the last window must not orphan the app. A
+/// dock click after the window is closed re-shows it instead of leaving
+/// a running app with nothing to activate.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldHandleReopen(_ application: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            // SwiftUI keeps the closed window alive (never released);
+            // bring the main window back to front.
+            if let win = application.windows.first(where: { $0.contentViewController != nil }) {
+                win.setIsVisible(true)
+                win.makeKeyAndOrderFront(nil)
+            }
+            application.activate(ignoringOtherApps: false)
+        }
+        return true
+    }
+}
+
 struct StillpostApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
     var body: some Scene {
         WindowGroup("Stillpost") {
             RootView(model: appModel)
