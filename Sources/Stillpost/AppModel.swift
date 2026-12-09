@@ -261,6 +261,20 @@ final class AppModel {
         }
     }
 
+    /// The name a conversation shows for a contact: "You" for the account's
+    /// own chat (note to self), otherwise the nickname, the username, or the id.
+    func title(_ contactId: String) -> String {
+        if let c = vault.contacts[contactId], let me = identity?.account_id, !me.isEmpty, c.accountId == me { return "You" }
+        return name(contactId)
+    }
+
+    /// The contact's own name (nickname, username or id), for avatars and search.
+    func name(_ contactId: String) -> String {
+        guard let c = vault.contacts[contactId] else { return contactId }
+        if let n = c.displayName, !n.isEmpty { return n }
+        return c.username.isEmpty ? contactId : c.username
+    }
+
     /// Clears the unread count when a conversation is opened, and tells
     /// the account's other devices how far this one read (§15.9): the
     /// web's badge drops and its letters earn their ticks without
