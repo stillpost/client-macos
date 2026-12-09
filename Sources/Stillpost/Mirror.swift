@@ -136,6 +136,40 @@ extension AppModel {
             }
         }
         Task { await mirror(MirrorPayload(kind: "sync-req", since: since)) }
+        // Read state meets in the middle: say how far this device has read
+        // now, and keep saying it while the app is open, so two devices that
+        // are online together converge even when a live read event was
+        // missed (mirrors are never retried).
+        Task { await broadcastReads(force: true) }
+        if Self.readSyncTimer == nil {
+            Self.readSyncTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
+                guard let self else { return }
+                Task { @MainActor in await self.broadcastReads() }
+            }
+        }
+    }
+
+    nonisolated(unsafe) static var readSyncTimer: Timer?
+    nonisolated(unsafe) static var readsSent = [String: String]()
+
+    /// Sends this device's read watermarks to the account's other devices.
+    /// Watermarks only move forward and a receiver keeps the larger, so this
+    /// is safe to repeat; it is skipped when nothing changed since the last send.
+    func broadcastReads(force: Bool = false) async {
+        guard let relay = relay, relay.account != nil else { return }
+        var reads: [MirrorRead] = []
+        for conv in vault.conversations.values where conv.relayId == relay.id && conv.groupId == nil {
+            guard let contact = vault.contacts[conv.contactId] else { continue }
+            let at = readWatermark(conv)
+            if at > 0 { reads.append(MirrorRead(conv: contact.accountId, at: at)) }
+        }
+        reads.sort { $0.conv < $1.conv }
+        let key = reads.map { "\($0.conv):\($0.at)" }.joined(separator: ",")
+        guard !reads.isEmpty, force || Self.readsSent[relay.id] != key else { return }
+        Self.readsSent[relay.id] = key
+        for i in stride(from: 0, to: reads.count, by: 100) {
+            await mirror(MirrorPayload(kind: "read", reads: Array(reads[i..<min(i + 100, reads.count)])))
+        }
     }
 
     /// Answers a sibling's sync request with this device's letters since
