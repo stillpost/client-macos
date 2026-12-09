@@ -288,11 +288,11 @@ struct ChatView: View {
 
     private var normalHeader: some View {
         HStack(spacing: 10) {
-            AvatarBadge(name: model.vault.contacts[conv.contactId]?.displayName ?? model.vault.contacts[conv.contactId]?.username ?? conv.contactId, theme: theme,
+            AvatarBadge(name: model.name(conv.contactId), theme: theme,
                         imageData: model.vault.contacts[conv.contactId]?.avatarData,
                         stampId: model.vault.contacts[conv.contactId]?.accountId)
             VStack(alignment: .leading, spacing: 0) {
-                Text(model.vault.contacts[conv.contactId]?.displayName ?? model.vault.contacts[conv.contactId]?.username ?? conv.contactId)
+                Text(model.title(conv.contactId))
                     .font(.system(size: 14, weight: .medium))
                     .foregroundColor(theme.text)
                 HStack(spacing: 6) {
@@ -364,7 +364,7 @@ struct ChatView: View {
                         .font(.system(size: 11))
                         .foregroundColor(theme.accent)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(editing != nil ? "Editing" : "Replying to \(m.from == "me" ? "yourself" : (model.vault.contacts[conv.contactId]?.displayName ?? model.vault.contacts[conv.contactId]?.username ?? conv.contactId))")
+                        Text(editing != nil ? "Editing" : "Replying to \(m.from == "me" ? "yourself" : (model.title(conv.contactId)))")
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundColor(theme.accent)
                         Text(m.retracted == true ? "Letter withdrawn" : (m.text.isEmpty ? "📎 Attachment" : m.text))
@@ -723,7 +723,7 @@ struct Bubble: View {
     @ViewBuilder
     private func quoteBlock(_ qid: String) -> some View {
         if let q = conv.messages.first(where: { $0.id == qid }) {
-            let name = q.from == "me" ? "You" : (model.vault.contacts[conv.contactId]?.displayName ?? model.vault.contacts[conv.contactId]?.username ?? conv.contactId)
+            let name = q.from == "me" ? "You" : (model.title(conv.contactId))
             VStack(alignment: .leading, spacing: 1) {
                 Text(name)
                     .font(.system(size: 10.5, weight: .semibold))
@@ -1228,10 +1228,10 @@ struct ForwardSheet: View {
                         dismiss()
                     } label: {
                         HStack(spacing: 10) {
-                            AvatarBadge(name: model.vault.contacts[c.contactId]?.displayName ?? model.vault.contacts[c.contactId]?.username ?? c.contactId, theme: theme,
+                            AvatarBadge(name: model.name(c.contactId), theme: theme,
                                         imageData: model.vault.contacts[c.contactId]?.avatarData,
                                         stampId: model.vault.contacts[c.contactId]?.accountId)
-                            Text(model.vault.contacts[c.contactId]?.displayName ?? model.vault.contacts[c.contactId]?.username ?? c.contactId)
+                            Text(model.title(c.contactId))
                                 .font(.system(size: 13))
                                 .foregroundColor(theme.text)
                                 .lineLimit(1)

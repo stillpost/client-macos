@@ -349,7 +349,7 @@ struct ChatListPane: View {
                                 query = ""
                             } label: {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(model.vault.contacts[conv.contactId]?.displayName ?? conv.contactId)
+                                    Text(model.title(conv.contactId))
                                         .font(.callout).foregroundColor(theme.text)
                                     Text(m.text).font(.caption).foregroundColor(theme.secondary).lineLimit(1)
                                 }
@@ -499,12 +499,12 @@ struct ChatRow: View {
                 }
                 .frame(width: 40, height: 40)
             } else {
-                AvatarBadge(name: model.vault.contacts[conv.contactId]?.displayName ?? model.vault.contacts[conv.contactId]?.username ?? conv.contactId, theme: theme,
+                AvatarBadge(name: model.name(conv.contactId), theme: theme,
                             imageData: model.vault.contacts[conv.contactId]?.avatarData,
                             stampId: model.vault.contacts[conv.contactId]?.accountId)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(groupName ?? (model.vault.contacts[conv.contactId]?.displayName ?? model.vault.contacts[conv.contactId]?.username ?? conv.contactId))
+                Text(groupName ?? (model.title(conv.contactId)))
                     .font(.system(size: 14, weight: .medium))
                     .foregroundColor(theme.text)
                     .lineLimit(1)
