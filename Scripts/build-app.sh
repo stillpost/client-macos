@@ -47,6 +47,7 @@ cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # for older systems. The layer artwork lives with the logo.
 ICON=../protocol/assets/logo/Stillpost.icon
 ICON_KEYS=""
+rm -f "$APP/Contents/Resources/Assets.car"   # never ship a stale compiled icon
 if [ -d "$ICON" ] && xcrun --find actool >/dev/null 2>&1; then
   ICTMP=$(mktemp -d)
   # actool's icon export fails on some volumes; compile from a local copy.
@@ -55,6 +56,9 @@ if [ -d "$ICON" ] && xcrun --find actool >/dev/null 2>&1; then
        --app-icon Stillpost --output-partial-info-plist "$ICTMP/p.plist") >/dev/null 2>&1 && [ -f "$ICTMP/out/Assets.car" ]; then
     cp "$ICTMP/out/Assets.car" "$APP/Contents/Resources/Assets.car"
     ICON_KEYS="<key>CFBundleIconName</key><string>Stillpost</string>"
+  else
+    echo "WARNING: actool could not compile Stillpost.icon; the app ships the flat AppIcon.icns only." >&2
+    echo "         (a stale ibtoold helper is the usual cause: pkill -f ibtoold, then rebuild)" >&2
   fi
   rm -rf "$ICTMP"
 fi
