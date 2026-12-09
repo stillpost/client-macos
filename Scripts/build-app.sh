@@ -19,7 +19,10 @@ cp ../protocol/target/release/libstillpost.a Libs/libstillpost.a
 
 echo "== client-core (cargo, release) =="
 cargo build --release --manifest-path ../client-core/Cargo.toml
-cp ../client-core/target/release/libspt_client_core.a Libs/libspt_client_core.a
+# The crate was renamed stillpost-client-core, so its static library is
+# libstillpost_client_core.a. Copying the old name silently picked up a
+# stale file left from before the rename.
+cp ../client-core/target/release/libstillpost_client_core.a Libs/libstillpost_client_core.a
 
 echo "== app (swift build, release) =="
 swift build -c release
@@ -56,14 +59,17 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <dict>
     <key>CFBundleName</key><string>Stillpost</string>
     <key>CFBundleDisplayName</key><string>Stillpost</string>
-    <key>CFBundleIdentifier</key><string>dev.stillpost.mac</string>
+    <key>CFBundleIdentifier</key><string>dev.stillpost.client</string>
     <key>CFBundleVersion</key><string>${SP_VERSION:-0.0.0}</string>
     <key>CFBundleShortVersionString</key><string>${SP_VERSION:-0.0.0}</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleExecutable</key><string>Stillpost</string>
+    <!-- Without CFBundleIconFile the .icns in Resources is never used and
+         Finder shows the generic app icon. The value is the file name
+         without the .icns extension. -->
+    <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHumanReadableCopyright</key><string>Apache License 2.0</string>
-    <key>NSCameraUsageDescription</key><string>Stillpost uses the camera only to scan a pairing code from another device.</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
@@ -81,6 +87,17 @@ PLIST
 # The Shiro volume renames still-open binaries to .fuse_hidden*; those
 # break the code seal, so sweep them before signing.
 find "$APP" -name '.fuse_hidden*' -delete
+
+# Sign with a STABLE identity. An ad-hoc signature changes with every build,
+# and the Keychain item holding the vault is bound to the signature that
+# created it, so each rebuild could not read it and showed onboarding.
+# SP_SIGN_IDENTITY overrides; otherwise the first Apple Development identity.
+IDENT="${SP_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Apple Development:[^"]*\)".*/\1/p' | head -1)}"
+if [ -n "$IDENT" ]; then
+  codesign --force --deep --sign "$IDENT" "$APP"
+else
+  echo "warning: no signing identity; the Keychain vault will not survive rebuilds" >&2
+fi
 
 echo "== smoke (headless round trip) =="
 "$APP/Contents/MacOS/Stillpost" --smoke "${1:-127.0.0.1:8443}"

@@ -8,6 +8,7 @@ import SPCore
 
 enum Smoke {
     @MainActor static func run(host: String) async -> Int32 {
+        Notifier.muted = true
         print("smoke: core \(Core.version) abi \(Core.abiVersion)")
         do {
             let id = try Core.callObject("new_identity")
@@ -289,7 +290,12 @@ enum Smoke {
                 _ = try? await b.fetchOnce()
                 b.clearUnread(address: addrA)
                 var readMirrored = false
-                for _ in 0..<30 {
+                // The read mirror is a second letter behind the badge one;
+                // 60 s gives a loaded relay or a slow CI runner room (30 s
+                // still went red on macos-26 runners). The marker is
+                // re-sent at 20 s and 40 s in case a mirror letter was lost.
+                for i in 0..<120 {
+                    if i == 40 || i == 80 { b.clearUnread(address: addrA) }
                     _ = try? await newcomer.fetchOnce()
                     let c = newcomer.vault.conversations[addrA]
                     readMirrored = (c?.unread ?? 0) == 0 && (c?.messages.first { $0.from == "me" && $0.readAt != nil } != nil)
@@ -421,14 +427,17 @@ enum Smoke {
             checks += 1
             print("[\(checks)] A sent the voice note: \(a.vault.conversations[addrB]?.messages.last?.state == "sent" ? "ok" : "FAIL")")
             var got: Message? = nil
-            for _ in 0..<30 {
+            // Wait for THIS voice note, not any earlier attachment, and
+            // allow 30 s (was 15 s, flaky on a loaded relay).
+            for _ in 0..<60 {
                 _ = try? await b.fetchOnce()
-                got = b.vault.conversations[addrA]?.messages.last { $0.attachment != nil }
+                got = b.vault.conversations[addrA]?.messages.last { $0.attachment?.kind == "voice" }
                 if got != nil { break }
                 try await Task.sleep(nanoseconds: 500_000_000)
             }
             checks += 1
             let okKind = got?.attachment?.kind == "voice" && (got?.attachment?.manifest["duration_ms"] as? Int ?? 0) == 700
+            if !okKind { failures += 1 }
             print("[\(checks)] B received the voice note: \(okKind ? "ok" : "FAIL")")
             if okKind, let remote = got?.attachment {
                 let plain = try await Attachment.download(b.identity!, b.vault.relays.filter { $0.account != nil }, remote) { _ in }

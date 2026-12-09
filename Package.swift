@@ -18,7 +18,7 @@ let package = Package(
                 // so SwiftPM never treats the .a as an unhandled source.
                 .unsafeFlags(["-L", "Libs"]),
                 .linkedLibrary("stillpost"),
-                .linkedLibrary("spt_client_core"),
+                .linkedLibrary("stillpost_client_core"),
             ]
         ),
     ]
