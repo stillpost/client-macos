@@ -119,6 +119,8 @@ struct RootView: View {
                 StateRefusalView(message: refusal, theme: t)
             } else if model.relay?.account != nil {
                 MainView(model: model, theme: t)
+            } else if model.vault.identity != nil && model.vault.relays.isEmpty {
+                RepairView(model: model, theme: t)
             } else {
                 OnboardingView(model: model, theme: t)
             }
@@ -126,6 +128,60 @@ struct RootView: View {
         // The call screen overlays everything (§16).
         .overlay { CallOverlay(calls: model.calls, theme: t) }
         .background(t.chatBg)
+    }
+}
+
+/// A vault that still holds the account identity but lost its relay entry
+/// (a Keychain/signature mishap). Reconnect re-registers the existing
+/// identity; the relay takes a returning device back when the root matches.
+struct RepairView: View {
+    let model: AppModel
+    let theme: Theme
+    @State private var busy = false
+    @State private var error = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                BrandMark(size: 44)
+                Text("Stillpost").font(.largeTitle.weight(.bold)).foregroundColor(theme.text)
+            }
+            Text("Your account is on this Mac, but its relay entry is missing.")
+                .font(.headline).foregroundColor(theme.text)
+            Text("Reconnect to stillpost.dev to bring the account back. Your identity and letters stay on this Mac.")
+                .foregroundColor(theme.secondary)
+            if !error.isEmpty {
+                Text(error).foregroundColor(.red).font(.callout)
+            }
+            HStack(spacing: 10) {
+                Button(busy ? "Reconnecting…" : "Reconnect") {
+                    Task {
+                        busy = true; error = ""
+                        do {
+                            try await model.addRelay(host: "stillpost.dev")
+                            try await model.repairAccount()
+                        } catch let e { error = e.localizedDescription }
+                        busy = false
+                    }
+                }
+                .disabled(busy)
+                .buttonStyle(.borderedProminent)
+
+                Button("Set up again") {
+                    // The user wants to sync from another device that holds
+                    // the account. Drop only the local identity, then the
+                    // normal onboarding (pairing) shows.
+                    model.vault.identity = nil
+                    model.vault.relays = []
+                    model.vault.save()
+                }
+                .disabled(busy)
+            }
+            Text("Set up again removes the old local keys on this Mac. Your letters on the relay are not deleted.")
+                .font(.caption).foregroundColor(theme.secondary)
+        }
+        .padding(28)
+        .frame(maxWidth: 560, alignment: .leading)
     }
 }
 

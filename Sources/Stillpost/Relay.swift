@@ -31,8 +31,10 @@ struct RelayInfo: Codable {
 
 struct Relay: Codable {
     let id: String
-    let url: String
-    let host: String
+    /// Mutable: re-trusting the same relay (same pinned id) refreshes the
+    /// endpoint and identity host instead of appending a duplicate record.
+    var url: String
+    var host: String
     var info: RelayInfo
     var account: Account?
     /// §2.2 descriptor refresh: last successful re-fetch (unix seconds).
@@ -73,6 +75,9 @@ struct PrimaryRelayRef: Codable, Equatable {
 struct Account: Codable {
     let username: String
     var prekeys: [Prekey]
+    /// SPT/1.1 §7.4: rotated-out last-resort prekeys, kept only until
+    /// letters sealed to them could no longer arrive (MESSAGE_TTL).
+    var retired: [Prekey]?
     let createdAt: Int
     /// This account's current manifest COSE (hex), kept for the SPT/1.1
     /// §6.2 refresh cadence; updated on every MANIFEST_UPDATE.
@@ -95,10 +100,16 @@ struct Account: Codable {
     var avatarData: Data?
 }
 
-struct Prekey: Codable {
+struct Prekey: Codable, Equatable {
     let seed: String
     let ski: String
     let expires_at: Int
+    /// SPT/1.1 §7.1: the flagged reusable last-resort prekey. One per
+    /// device, rotated every 24 hours; never consumed on open.
+    var last_resort: Bool?
+    /// §7.4: set when a rotated-out flagged key moved aside; its private
+    /// half is kept for the letters' retention window, then dropped.
+    var dropped_at: Int?
 }
 
 struct Identity: Codable {

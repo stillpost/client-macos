@@ -12,13 +12,30 @@ struct OnboardingView: View {
     @State private var foundHost = ""
     @State private var foundCapabilities: [Int]?
 
+    @State private var foundLabel = ""
+
     private func doLookup() async {
         busy = true; error = ""
         do {
-            let found = try await RelayTransport.fetchDescriptor(RelayTransport.normalizeUrl(host))
+            // SPT/1.1 §13: DNS discovery may redirect an identity host to
+            // an endpoint, or name the address domain behind an endpoint
+            // URL. Every claimed fact is re-verified below.
+            let d = try await Discovery.discover(host)
+            let found = try await RelayTransport.fetchDescriptor(d.url)
+            if let root = d.root, found.info.server_id != root {
+                throw RelayError.transport("The relay at \(d.host) is not the one the address names. Don't continue unless the relay operator confirms a key change.")
+            }
+            // The base_url check applies only when a record drove the
+            // decision: the plain 1.0 fallback keeps the descriptor's own
+            // host (dev relays connect by 127.0.0.1 with a localhost
+            // base_url and that is fine).
+            if d.root != nil, found.host != d.host {
+                throw RelayError.transport("The relay's identity document claims a different address domain than its discovery record.")
+            }
             fingerprint = found.info.root_fingerprint
-            foundHost = found.host
+            foundHost = d.host
             foundCapabilities = found.info.capabilities
+            foundLabel = d.label ?? ""
         } catch let err { self.error = errorText(err) }
         busy = false
     }
@@ -34,6 +51,11 @@ struct OnboardingView: View {
     @State private var confirmAccount: String?
 
     var body: some View {
+        // The onboarding column is taller than a small window (trust step,
+        // recovery phrase, pairing, QR). Without a scroll view SwiftUI
+        // squeezed the column, cut the bottom off and truncated captions
+        // with "…", so the whole card scrolls instead.
+        ScrollView {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 12) {
                 BrandMark(size: 44)
@@ -96,6 +118,12 @@ struct OnboardingView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Is this the right relay?").font(.headline).foregroundColor(theme.text)
                     Text(foundHost).fontDesign(.monospaced).foregroundColor(theme.text)
+                    if !foundLabel.isEmpty {
+                        // §13: the relay's self-chosen display label from its
+                        // reverse discovery record — shown only now that the
+                        // descriptor matched the root the record named.
+                        Text(foundLabel).font(.caption).foregroundColor(theme.secondary)
+                    }
                     Text("Fingerprint").font(.caption).foregroundColor(theme.secondary)
                     Text(fingerprint.grouped())
                         .fontDesign(.monospaced).font(.caption)
@@ -218,10 +246,15 @@ struct OnboardingView: View {
                                         .font(.caption).foregroundColor(theme.secondary)
                                     HStack(alignment: .top, spacing: 16) {
                                         QRCodeView(text: "stillpost://pair?host=\(foundHost)&code=\(s.code)")
+                                        // The code is the point of this step:
+                                        // it must not be cut to "…".
                                         Text(s.code)
                                             .font(.system(size: 13, weight: .semibold, design: .monospaced))
                                             .foregroundColor(theme.accent)
                                             .textSelection(.enabled)
+                                            .lineLimit(nil)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                            .layoutPriority(1)
                                             .padding(10)
                                             .background(theme.field)
                                             .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -284,6 +317,8 @@ struct OnboardingView: View {
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .shadow(color: .black.opacity(0.18), radius: 18, y: 6)
         .padding(28)
+        .frame(maxWidth: .infinity)
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: model.pendingPair) { _, intent in
             if intent != nil { Task { await acceptIntent() } }
@@ -361,9 +396,10 @@ struct OnboardingView: View {
         pairCode = intent.code
         busy = true; error = ""
         do {
-            let found = try await RelayTransport.fetchDescriptor(RelayTransport.normalizeUrl(host))
+            let d = try await Discovery.discover(host)
+            let found = try await RelayTransport.fetchDescriptor(d.url)
             fingerprint = found.info.root_fingerprint
-            foundHost = found.host
+            foundHost = d.host
             busy = false
             linking = true
             let probe = try await model.linkProbe(hostInput: foundHost, code: pairCode)

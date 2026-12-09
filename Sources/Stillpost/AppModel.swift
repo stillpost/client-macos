@@ -38,6 +38,10 @@ let PREKEY_TARGET = 100
 /// small top-up would swap a healthy pool for a tiny one.
 let PREKEY_LOW_WATER = 20
 let PREKEY_TTL = 14 * 86400
+/// SPT/1.1 §7.1/§7.4: the flagged last-resort prekey's validity. The
+/// device rotates it at half-life so a fresh one is always in place
+/// before the old lapses.
+let LAST_RESORT_TTL = 24 * 3600
 let MESSAGE_TTL = 7 * 86400
 
 @MainActor
@@ -91,6 +95,7 @@ final class AppModel {
         if vault.blockedByNewerState {
             stateRefusal = "This Mac's Stillpost data was written by a newer version of the app (state \(vault.stateVersion ?? 0); this build supports \(Vault.currentStateVersion)). Update Stillpost to open it — the data is untouched."
         }
+        if let refused = vault.keychainRefused { stateRefusal = refused }
         calls.model = self
     }
 
@@ -106,10 +111,24 @@ final class AppModel {
 
     /// Adds a relay after the user has seen and trusted its fingerprint.
     func addRelay(host: String) async throws {
-        let base = RelayTransport.normalizeUrl(host)
-        let found = try await RelayTransport.fetchDescriptor(base)
+        // §13: resolve again (cheap; TTL-cached upstream) so the endpoint
+        // travels with the relay while the host stays the identity.
+        let d = try await Discovery.discover(host)
+        let found = try await RelayTransport.fetchDescriptor(d.url)
+        // Without a record, the descriptor's own host wins (1.0 fallback);
+        // with one, base_url == the identity host was verified upstream.
+        let identityHost = d.root != nil ? d.host : found.host
         // Re-present the fingerprint here: the UI shows it before this runs.
-        vault.relays.append(Relay(id: found.info.server_id, url: found.url, host: found.host, info: found.info, account: nil))
+        // One entry per pinned identity. Trusting the same relay again (the
+        // repair path, or a re-sync) must not append a second copy: the
+        // Relays pane listed it twice while the pickers deduped by host.
+        if let i = vault.relays.firstIndex(where: { $0.id == found.info.server_id }) {
+            vault.relays[i].url = found.url
+            vault.relays[i].host = identityHost
+            vault.relays[i].info = found.info
+        } else {
+            vault.relays.append(Relay(id: found.info.server_id, url: found.url, host: identityHost, info: found.info, account: nil))
+        }
         vault.save()
     }
 
@@ -127,6 +146,14 @@ final class AppModel {
             keep.append(Prekey(seed: p["seed"] as? String ?? "", ski: p["ski"] as? String ?? "", expires_at: p["expires_at"] as? Int ?? 0))
             records.append(p["record"] as? String ?? "")
         }
+        // SPT/1.1 §7.1: a fresh device is last-resort-reachable from its
+        // first publish.
+        // Only on relays that advertise DEVICE_REVOCATION (code 2, §2.3): any
+        // other relay would read the flag as an ordinary one-time prekey.
+        if (relay.info.capabilities ?? []).contains(2), let flagged = try? flaggedPrekey(identity) {
+            keep.append(flagged.prekey)
+            records.append(flagged.record)
+        }
         let reg = try await RelayTransport.control(identity, relay.info, relay.url, Op.register, [
             "username": handle?.trimmingCharacters(in: .whitespaces).lowercased() ?? "",
             "manifest": manifest,
@@ -138,6 +165,49 @@ final class AppModel {
         let username = reg["username"] as? String ?? handle ?? ""
         vault.identity = identity
         vault.relays[relayIndex].account = Account(username: username, prekeys: keep, createdAt: Int(Date().timeIntervalSince1970), manifest: manifest)
+        vault.save()
+    }
+
+    /// Repairs a vault that still holds the account identity but lost its
+    /// relay entry (seen after a Keychain/signature mishap). Re-registers the
+    /// EXISTING identity: the relay takes a returning device back when the
+    /// root matches (relay api.go handleUnregisteredRegister), so the
+    /// username and account return without a new identity.
+    func repairAccount() async throws {
+        guard let relay = relay else { throw RelayError.unreachable("No relay trusted yet.") }
+        guard let id = vault.identity else { throw RelayError.unreachable("This vault has no identity to repair.") }
+        let idDict = (try JSONSerialization.jsonObject(with: JSONEncoder().encode(id))) as? [String: Any] ?? [:]
+        let now = Int(Date().timeIntervalSince1970)
+        var manifest = try Core.callObject("manifest", ["identity": idDict, "now": now])["manifest"] as? String ?? ""
+        var records: [String] = []
+        var keep: [Prekey] = []
+        for _ in 0..<PREKEY_TARGET {
+            let p = try Core.callObject("new_prekey", ["identity": idDict, "now": now, "ttl": PREKEY_TTL])
+            keep.append(Prekey(seed: p["seed"] as? String ?? "", ski: p["ski"] as? String ?? "", expires_at: p["expires_at"] as? Int ?? 0))
+            records.append(p["record"] as? String ?? "")
+        }
+        var username = ""
+        for attempt in 0..<2 {
+            do {
+                let reg = try await RelayTransport.control(id, relay.info, relay.url, Op.register, [
+                    "manifest": manifest,
+                    "prekeys": records,
+                ])
+                guard let regAccount = reg["account_id"] as? String, regAccount == id.account_id else {
+                    throw RelayError.transport("The relay registered a different account than this device holds. Aborted.")
+                }
+                username = reg["username"] as? String ?? ""
+                break
+            } catch let e as RelayError {
+                if case let .statusDetail(_, body) = e, attempt == 0,
+                   let minEpoch = body["min_epoch"] as? Int, minEpoch > 1 {
+                    manifest = try Core.callObject("manifest", ["identity": idDict, "now": now, "epoch": minEpoch])["manifest"] as? String ?? ""
+                    continue
+                }
+                throw e
+            }
+        }
+        vault.relays[relayIndex].account = Account(username: username, prekeys: keep, createdAt: now, manifest: manifest)
         vault.save()
     }
 
@@ -720,6 +790,15 @@ final class AppModel {
     func fetchOnce() async throws -> Int {
         defer { requestBackfillIfNeeded() }
         guard let relay = relay, let id = identity, relay.account != nil else { return 0 }
+        // §6.3: a lapsed manifest makes the relay refuse everything but
+        // MANIFEST_UPDATE (§6.2), so the refresh must come first or an
+        // account that sat unattended past its validity could never recover.
+        await ensureFreshManifest()
+        // SPT/1.1 §7.2: top up the last-resort pool before the lookup
+        // consumes a prekey from every active device.
+        // Only against a relay that advertises DEVICE_REVOCATION (code 2,
+        // §2.3: it also carries §7).
+        if (relay.info.capabilities ?? []).contains(2) { await ensureLastResort(relayIndex: relayIndex) }
         let body = try await RelayTransport.control(id, relay.info, relay.url, Op.fetch, [:])
         let itemsData = try JSONSerialization.data(withJSONObject: body["items"] ?? [])
         let items = try JSONDecoder().decode([FetchItem].self, from: itemsData)
@@ -731,7 +810,6 @@ final class AppModel {
             do { try await replenish(relayLeft: left) } catch { lastPrekeyError = "replenish: \(error)" }
         }
         await healOwnPrekeys()
-        await ensureFreshManifest()
         await syncContainer()
         await refreshDescriptor()
         await probeQuota()
@@ -828,14 +906,21 @@ final class AppModel {
                 continue
             }
             do {
+                // §7.2: a flagged last-resort prekey is reusable — the
+                // open pool is the one-time keys plus retained flagged
+                // ones (active and rotated-out within the window).
+                let acct = relay.account!
+                let pool = acct.prekeys
+                let retired = acct.retired ?? []
                 let msg = try Core.callObject("open_peer", [
                     "identity": JSONValue.of(id),
                     "item": JSONValue.of(item),
-                    "prekeys": JSONValue.of(relay.account!.prekeys),
+                    "prekeys": JSONValue.of(pool + retired),
                     "now": Int(Date().timeIntervalSince1970),
                 ])
                 // One-time prekey consumed: delete the private half (§13.2).
-                if let ski = msg["prekey_ski"] as? String {
+                // The flagged one is reusable (§7.2) — never consumed.
+                if (msg["opened_last_resort"] as? Bool) != true, let ski = msg["prekey_ski"] as? String {
                     vault.relays[relayIndex].account?.prekeys.removeAll { $0.ski == ski }
                 }
                 // Device mirror (§15.9): state from a sibling device,
@@ -946,6 +1031,16 @@ final class AppModel {
                                            at: msg["created_at"] as? Int ?? Int(Date().timeIntervalSince1970), state: "delivered")
                     received.attachment = remote
                     if let quote = msg["reply_to"] as? String { received.replyTo = quote }
+                    // A letter that arrives while nobody is looking raises a
+                    // local notification (no letter text in it).
+                    let who = vault.contacts[address]?.displayName ?? senderUsername
+                    Task { @MainActor in
+                        await Notifier.shared.requestIfUndetermined()
+                        await Notifier.shared.letterArrived(address: address, name: who)
+                    }
+                    // §7.3: the notice keys on this device's own flagged
+                    // prekey having opened the letter, not the sender's claim.
+                    if (msg["last_resort"] as? Bool) == true { received.degraded = true }
                     conv.messages.append(received)
                     conv.updatedAt = conv.messages.last!.at
                     // Unread: a letter that arrived while this conversation
@@ -1004,6 +1099,59 @@ final class AppModel {
     /// list can drift (restore, erase, expiry on the relay side) and a
     /// device that trusts only its own list goes quiet exactly when it
     /// is needed most.
+    /// SPT/1.1 §7.1/§7.4: every device publishes one flagged last-resort
+    /// prekey alongside its one-time pool and rotates it at half-life. The
+    /// rotated-out key's private half is retained for MESSAGE_TTL (the
+    /// letters' retention window) so letters sealed just before rotation
+    /// still open (§7.4); the relay replaces its copy when the new record
+    /// lands (§7.4: at most one flagged key per device is held).
+    private func flaggedPrekey(_ id: Identity) throws -> (prekey: Prekey, record: String) {
+        let now = Int(Date().timeIntervalSince1970)
+        let p = try Core.callObject("new_prekey", [
+            "identity": JSONValue.of(id),
+            "now": now,
+            "ttl": LAST_RESORT_TTL,
+            "last_resort": true,
+        ])
+        let prekey = Prekey(seed: p["seed"] as? String ?? "", ski: p["ski"] as? String ?? "",
+                            expires_at: p["expires_at"] as? Int ?? 0, last_resort: true)
+        return (prekey, p["record"] as? String ?? "")
+    }
+
+    func ensureLastResort(relayIndex: Int) async {
+        guard let id = identity, var acct = vault.relays[relayIndex].account else { return }
+        let now = Int(Date().timeIntervalSince1970)
+        // Retired flagged keys age out with the letters that could use them.
+        acct.retired = (acct.retired ?? []).filter { now - ($0.dropped_at ?? 0) < MESSAGE_TTL }
+        let flagged = acct.prekeys.first { $0.last_resort == true }
+        if let flagged, flagged.expires_at > now + LAST_RESORT_TTL / 2 {
+            if acct.retired != (vault.relays[relayIndex].account?.retired ?? []) {
+                vault.relays[relayIndex].account?.retired = acct.retired
+                vault.save()
+            }
+            return
+        }
+        guard let made = try? flaggedPrekey(id) else { return }
+        // Publish first: committing a key the relay never saw would leave
+        // the device believing it is last-resort-reachable when it is not.
+        // The new private half is kept either way once the upload lands.
+        guard (try? await RelayTransport.control(id, vault.relays[relayIndex].info, vault.relays[relayIndex].url, Op.prekeyUpload, ["records": [made.record]])) != nil else { return }
+        if let flagged {
+            var old = flagged
+            old.dropped_at = now
+            acct.retired = (acct.retired ?? []) + [old]
+            acct.prekeys.removeAll { $0.ski == flagged.ski }
+        }
+        acct.prekeys.append(made.prekey)
+        // Re-read: the await above may have interleaved with a replenish.
+        if var latest = vault.relays[relayIndex].account {
+            latest.retired = acct.retired
+            latest.prekeys = latest.prekeys.filter { $0.last_resort != true } + [made.prekey]
+            vault.relays[relayIndex].account = latest
+        }
+        vault.save()
+    }
+
     func replenish(force: Bool = false, relayLeft: Int? = nil) async throws {
         guard let relay = relay, let id = identity, var acct = relay.account else { return }
         let fresh = acct.prekeys.filter { $0.expires_at > Int(Date().timeIntervalSince1970) }

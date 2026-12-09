@@ -639,6 +639,13 @@ struct Bubble: View {
                         .multilineTextAlignment(.trailing)
                         .frame(maxWidth: 320, alignment: .trailing)
                 }
+                if m.from != "me", m.degraded == true {
+                    Text("Delivered through this device's last-resort prekey — its one-time keys were all used up, so this letter is readable by whoever held that key while it was valid. Delivery is still end-to-end encrypted.")
+                        .font(.caption2)
+                        .foregroundColor(.orange)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: 320, alignment: .leading)
+                }
                 // Reactions sit outside the bubble's fill, like the web's
                 // chips under the letter.
                 if let rx = m.reactions, !rx.isEmpty, m.retracted != true {

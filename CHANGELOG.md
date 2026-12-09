@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- §7 last-resort delivery: every device publishes one flagged prekey (24 h
+  validity, rotated at half-life, rotated-out keys retained for the
+  letters' window), never consumes it on open, and shows the receiver-side
+  reduced-secrecy notice from its own prekey. Maintenance runs only against
+  relays advertising capability 2.
+- §13 DNS discovery (`Discovery.swift`) wired into onboarding; a
+  reverse-only record without the identity domain's forward record is
+  refused.
+- Fix: the manifest is refreshed before the first fetch, so an account
+  whose manifest lapsed recovers instead of staying locked (§6.3).
+
 - SPT/1.1 §10 metadata padding rides in the core: letters and attachment
   last chunks land on the published bucket ladder on send; received
   chunks are stripped before reassembly. No user-visible change.
