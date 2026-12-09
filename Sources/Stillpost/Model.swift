@@ -22,6 +22,10 @@ struct Contact: Codable {
     /** The contact's published avatar: reference plus verified bytes. */
     var avatar: AvatarRef?
     var avatarData: Data?
+    /** The relay the contact designates as its preferred one
+     * (SPECIFICATION-1.1 §9, the signed `relay.primary` profile key).
+     * Advisory: letters still flow through any shared relay. */
+    var primaryRelay: PrimaryRelayRef?
     /** Unix time the user compared safety codes in person and marked
      * this contact verified (§ safety codes). */
     var verifiedAt: Int?

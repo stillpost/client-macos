@@ -312,6 +312,15 @@ struct ChatView: View {
                             .help("Safety codes compared in person")
                     }
                 }
+                // §9 primary relay: the contact's designated relay, when
+                // this conversation isn't already flowing through it.
+                if let pr = model.vault.contacts[conv.contactId]?.primaryRelay, pr.serverId != conv.relayId {
+                    let shared = model.vault.relays.contains { $0.id == pr.serverId && $0.account != nil }
+                    let via = model.vault.relays.first(where: { $0.id == conv.relayId })?.host ?? "this relay"
+                    Text("They prefer \(pr.host)\(shared ? " — you share that relay" : ""). You're writing via \(via).")
+                        .font(.system(size: 11))
+                        .foregroundColor(theme.secondary)
+                }
             }
             Spacer()
             headerActions

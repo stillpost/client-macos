@@ -239,7 +239,7 @@ final class AppModel {
     }
 
     func send(to address: String, _ text: String, attachment: Attachment.Ref? = nil, replyTo: String? = nil) async {
-        guard let relay = relay, let id = identity, let contact = vault.contacts[address] else { return }
+        guard let relay = relay, let id = identity, let contact = vault.contacts[address], !relay.isBroken else { return }
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty || attachment != nil else { return }
         let msgId = "local-\(UUID().uuidString)"
@@ -731,7 +731,41 @@ final class AppModel {
         await healOwnPrekeys()
         await ensureFreshManifest()
         await syncContainer()
+        await refreshDescriptor()
         return items.count
+    }
+
+    /// §2.2 descriptor refresh: the descriptor is a living document.
+    /// Re-fetch each trusted relay's descriptor at most every six hours.
+    /// A changed server id is a broken pin — the relay is refused
+    /// outright (the pane's own promise: "if it ever presents a different
+    /// key, Stillpost refuses the address"); a match adopts the advisory
+    /// fields (capabilities, profile policy, VAPID key).
+    func refreshDescriptor() async {
+        guard let relay = relay, relay.account != nil, !relay.isBroken else { return }
+        let now = Int(Date().timeIntervalSince1970)
+        guard now - (relay.descriptorCheckedAt ?? 0) >= 6 * 3600 else { return }
+        do {
+            let found = try await RelayTransport.fetchDescriptor(relay.url)
+            guard found.info.server_id == relay.id else {
+                setBrokenPin(relayId: relay.id, reason: "This relay presented a different identity than the one you trusted. Stillpost refuses the address until you remove and re-add it.")
+                return
+            }
+            if let i = vault.relays.firstIndex(where: { $0.id == relay.id }) {
+                vault.relays[i].info = found.info
+                vault.relays[i].descriptorCheckedAt = now
+                vault.save()
+            }
+        } catch {
+            /* unreachable this once; the next cadence retries */
+        }
+    }
+
+    private func setBrokenPin(relayId: String, reason: String) {
+        if let i = vault.relays.firstIndex(where: { $0.id == relayId }) {
+            vault.relays[i].brokenPin = reason
+            vault.save()
+        }
     }
 
     func handle(_ items: [FetchItem]) async throws {

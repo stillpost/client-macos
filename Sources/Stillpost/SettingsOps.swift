@@ -250,7 +250,13 @@ extension AppModel {
             prevAvatar = Self.avatarRef(from: prev["records"] as? [String: Any])
         }
         var records: [String: Any] = text.filter { !$0.value.isEmpty }
-        records["relay.primary"] = "\(relay.id)@\(relay.host)"
+        // The preferred relay uses the signed profile (SPECIFICATION-1.1
+        // §9) — published on the account's designated (first) relay only,
+        // so a mirror never claims to be what it is not. Advisory:
+        // readers may still reach us on any relay they share with us.
+        if relay.id == vault.relays.first?.id {
+            records["relay.primary"] = "\(relay.id)@\(relay.host)"
+        }
         var upload: String?
         var newRef: AvatarRef?
         if let bytes = avatar {
@@ -296,6 +302,18 @@ extension AppModel {
     static func textRecords(_ records: [String: Any]?) -> [String: String] {
         guard let records else { return [:] }
         return records.filter { $0.value is String && $0.key != "avatar" }.mapValues { $0 as! String }
+    }
+
+    /// Parses the signed `relay.primary` value (SPECIFICATION-1.1 §9):
+    /// `{server id (96 hex)}@{host}[:port]`, split on the first `@`.
+    /// A malformed value is ignored — the designation is advisory
+    /// (§9.2), never an error.
+    static func parsePrimaryRelay(_ v: String) -> PrimaryRelayRef? {
+        guard let at = v.firstIndex(of: "@"), at > v.startIndex else { return nil }
+        let id = String(v[v.startIndex..<at])
+        let host = String(v[v.index(after: at)...])
+        guard id.count == 96, id.allSatisfy({ $0.isHexDigit }), !host.isEmpty else { return nil }
+        return PrimaryRelayRef(serverId: id.lowercased(), host: host)
     }
 
     static func avatarRef(from records: [String: Any]?) -> AvatarRef? {
@@ -759,6 +777,9 @@ extension AppModel {
         let ref = Self.avatarRef(from: all)
         guard var c = vault.contacts[address] else { return }
         c.displayName = name.isEmpty ? nil : name
+        if let pr = all?["relay.primary"] as? String {
+            c.primaryRelay = Self.parsePrimaryRelay(pr)
+        }
         c.profileSequence = seq
         let prevRef = c.avatar
         c.avatar = ref

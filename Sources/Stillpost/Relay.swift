@@ -33,8 +33,14 @@ struct Relay: Codable {
     let id: String
     let url: String
     let host: String
-    let info: RelayInfo
+    var info: RelayInfo
     var account: Account?
+    /// §2.2 descriptor refresh: last successful re-fetch (unix seconds).
+    var descriptorCheckedAt: Int?
+    /// Set when a re-fetched descriptor presented a different server id —
+    /// a broken pin. The relay is refused until the user re-adds it.
+    var brokenPin: String?
+    var isBroken: Bool { brokenPin != nil }
 }
 
 /// A published avatar reference: the bytes live on the relay, keyed by
@@ -43,6 +49,13 @@ struct AvatarRef: Codable {
     let media_type: String
     let digest: String
     let length: Int
+}
+
+/// The contact's designated relay, from the signed `relay.primary`
+/// profile key (SPECIFICATION-1.1 §9). Advisory only.
+struct PrimaryRelayRef: Codable, Equatable {
+    let serverId: String
+    let host: String
 }
 
 struct Account: Codable {

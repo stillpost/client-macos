@@ -764,6 +764,9 @@ struct RelayPane: View {
             kv("Descriptor fingerprint", relay.info.root_fingerprint, theme)
             Text("Protocol").font(.caption).foregroundColor(theme.secondary)
             ProtocolBadges(capabilities: relay.info.capabilities, theme: theme)
+            if let broken = relay.brokenPin {
+                Text(broken).font(.caption).foregroundColor(.red)
+            }
         }
         .padding(12)
         .background(theme.field)
