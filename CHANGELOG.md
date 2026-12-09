@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- SPT/1.1 §10 metadata padding rides in the core: letters and attachment
+  last chunks land on the published bucket ladder on send; received
+  chunks are stripped before reassembly. No user-visible change.
 - §9 Primary relay (`SPECIFICATION-1.1.md`) — reading and honouring the
   contact's designated relay; spec drafted, implementation pending.
 
