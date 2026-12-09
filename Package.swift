@@ -17,7 +17,7 @@ let package = Package(
                 // Scripts/build-app.sh. Libs/ sits outside the Sources tree
                 // so SwiftPM never treats the .a as an unhandled source.
                 .unsafeFlags(["-L", "Libs"]),
-                .linkedLibrary("stillpost_core"),
+                .linkedLibrary("stillpost"),
                 .linkedLibrary("spt_client_core"),
             ]
         ),

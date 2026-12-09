@@ -15,7 +15,7 @@ export OPUS_NO_PKG_CONFIG=1
 export CMAKE_POLICY_VERSION_MINIMUM=3.5
 cargo build --release --manifest-path ../protocol/Cargo.toml
 mkdir -p Libs
-cp ../protocol/target/release/libstillpost_core.a Libs/libstillpost_core.a
+cp ../protocol/target/release/libstillpost.a Libs/libstillpost.a
 
 echo "== client-core (cargo, release) =="
 cargo build --release --manifest-path ../client-core/Cargo.toml
