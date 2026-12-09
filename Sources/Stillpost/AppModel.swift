@@ -291,6 +291,10 @@ final class AppModel {
         conv.readUntil = until
         vault.conversations[address] = conv
         vault.save()
+        // the watermark moved without a badge ever rising: tell the other devices
+        if conv.groupId == nil, let contact = vault.contacts[conv.contactId] {
+            Task { await mirror(MirrorPayload(kind: "read", conv: contact.accountId, at: until)) }
+        }
     }
 
     /// Sends a text letter: look up, verify the account, seal to every
