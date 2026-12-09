@@ -2,7 +2,7 @@
 // codec (layout, error correction, camera decoding) is in the Rust core
 // (protocol/src/stillcode.rs), the same one the web client uses; this file
 // draws it and reads camera frames. Kinds: 1 address ("name@host"),
-// 2 pairing link ("host|code"), 3 raw bytes (identity chips), 4 a 60-digit
+// 2 pairing link ("host|code"), 5 the same packed (20-byte code + host), 3 raw bytes (identity chips), 4 a 60-digit
 // safety code packed into 25 bytes.
 
 import SwiftUI
@@ -55,6 +55,7 @@ enum Stillcode {
            let hr = Range(hit.range(at: 1), in: text), let cr = Range(hit.range(at: 2), in: text) {
             let host = String(text[hr]).removingPercentEncoding ?? String(text[hr])
             let code = String(text[cr]).removingPercentEncoding ?? String(text[cr])
+            if let cb = codeBytes(code), host.utf8.count <= 16 { return (5, cb + Data(host.utf8)) }
             return (2, Data("\(host)|\(code)".utf8))
         }
         if text.hasPrefix("stillpost://") { return (1, Data(text.dropFirst("stillpost://".count).utf8)) }
@@ -70,6 +71,11 @@ enum Stillcode {
             guard parts.count == 2 else { return nil }
             let enc = { (s: String) in s.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? s }
             return "stillpost://pair?host=\(enc(parts[0]))&code=\(enc(parts[1]))"
+        case 5:
+            guard data.count >= 21 else { return nil }
+            let host = String(decoding: data.dropFirst(20), as: UTF8.self)
+            let enc = host.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? host
+            return "stillpost://pair?host=\(enc)&code=\(codeText(data.prefix(20)))"
         case 4:
             guard data.count == 25 else { return nil }
             return verifyPrefix + unpackDigits([UInt8](data))
@@ -89,6 +95,39 @@ enum Stillcode {
             bytes.append(b); i = j
         }
         return text(kind: kind, data: Data(bytes))
+    }
+
+    private static let b32 = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
+
+    /// A pairing code (32 Crockford base32 characters, dashes optional) as its 20 bytes.
+    static func codeBytes(_ code: String) -> Data? {
+        let c = code.uppercased().filter { $0 != "-" && !$0.isWhitespace }
+            .map { $0 == "O" ? "0" : ($0 == "I" || $0 == "L" ? "1" : $0) }
+        guard c.count == 32 else { return nil }
+        var acc = 0, bits = 0
+        var out = Data()
+        for ch in c {
+            guard let v = b32.firstIndex(of: ch) else { return nil }
+            acc = ((acc << 5) | v) & 0xfff
+            bits += 5
+            if bits >= 8 { bits -= 8; out.append(UInt8((acc >> bits) & 0xff)) }
+        }
+        return out.count == 20 ? out : nil
+    }
+
+    /// 20 bytes back to the code as shown: eight groups of four.
+    static func codeText(_ bytes: Data) -> String {
+        var acc = 0, bits = 0
+        var s = ""
+        for x in bytes {
+            acc = ((acc << 8) | Int(x)) & 0xfff
+            bits += 8
+            while bits >= 5 { bits -= 5; s.append(b32[(acc >> bits) & 31]) }
+        }
+        return stride(from: 0, to: s.count, by: 4).map { i -> String in
+            let a = s.index(s.startIndex, offsetBy: i)
+            return String(s[a..<s.index(a, offsetBy: min(4, s.count - i))])
+        }.joined(separator: "-")
     }
 
     // 60 decimal digits <-> 25 big-endian bytes (no bignum needed).
