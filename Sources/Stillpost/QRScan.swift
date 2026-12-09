@@ -22,10 +22,13 @@ func parsePairPayload(_ raw: String) -> (host: String, code: String)? {
 }
 
 /// Owns the capture session; publishes the first QR string it reads.
-final class QRScanner: NSObject, ObservableObject, AVCaptureMetadataOutputObjectsDelegate {
+final class QRScanner: NSObject, ObservableObject, AVCaptureMetadataOutputObjectsDelegate, AVCaptureVideoDataOutputSampleBufferDelegate {
     @Published var found: String?
     let session = AVCaptureSession()
     private var configured = false
+    private let frameQueue = DispatchQueue(label: "dev.stillpost.sealscan")
+    private var lastFrame = Date.distantPast
+    private let ciContext = CIContext()
 
     func start() {
         guard !configured else { session.startRunning(); return }
@@ -40,6 +43,12 @@ final class QRScanner: NSObject, ObservableObject, AVCaptureMetadataOutputObject
         let output = AVCaptureMetadataOutput()
         session.addOutput(output)
         output.setMetadataObjectsDelegate(self, queue: .main)
+        // The same camera also feeds the Stillcode reader: a QR the system
+        // decoder finds wins; otherwise a few frames a second go to the core.
+        let video = AVCaptureVideoDataOutput()
+        video.alwaysDiscardsLateVideoFrames = true
+        video.setSampleBufferDelegate(self, queue: frameQueue)
+        if session.canAddOutput(video) { session.addOutput(video) }
         session.commitConfiguration()
         session.startRunning()
         // The metadata output only has a connection once the session is
@@ -52,6 +61,28 @@ final class QRScanner: NSObject, ObservableObject, AVCaptureMetadataOutputObject
 
     func stop() {
         if configured { session.stopRunning() }
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        let now = Date()
+        guard now.timeIntervalSince(lastFrame) > 0.25, let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        lastFrame = now
+        var img = CIImage(cvPixelBuffer: pb)
+        let k = min(1.0, 800.0 / max(img.extent.width, img.extent.height))
+        img = img.transformed(by: CGAffineTransform(scaleX: k, y: k))
+        let w = Int(img.extent.width), h = Int(img.extent.height)
+        guard w >= 40, h >= 40 else { return }
+        var gray = [UInt8](repeating: 0, count: w * h)
+        ciContext.render(img, toBitmap: &gray, rowBytes: w, bounds: img.extent, format: .L8, colorSpace: CGColorSpaceCreateDeviceGray())
+        // CoreImage's origin is bottom-left: flip rows to the top-down order the core expects.
+        var flipped = [UInt8](repeating: 0, count: w * h)
+        for y in 0..<h { flipped.replaceSubrange(y * w..<(y + 1) * w, with: gray[(h - 1 - y) * w..<(h - y) * w]) }
+        guard let text = Stillcode.decode(gray: flipped, width: w, height: h) else { return }
+        DispatchQueue.main.async {
+            guard self.found == nil else { return }
+            self.found = text
+            self.stop()
+        }
     }
 
     func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject], from connection: AVCaptureConnection) {

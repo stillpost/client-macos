@@ -230,7 +230,7 @@ struct ProfilePane: View {
                 Text("Share your address").font(.headline).foregroundColor(theme.text)
                 HStack(alignment: .top, spacing: 16) {
                     if let relay = model.relay {
-                        QRCodeView(text: "stillpost://\(model.addressOf(relay))")
+                        ShareCodeView(text: "stillpost://\(model.addressOf(relay))")
                     }
                     VStack(alignment: .leading, spacing: 6) {
                         Text(model.relay.map { model.addressOf($0) } ?? "")
@@ -470,7 +470,7 @@ struct DevicesPane: View {
                             Text("The code stays live for ten minutes.")
                                 .font(.caption).foregroundColor(theme.secondary)
                         }
-                        QRCodeView(text: "stillpost://pair?host=\(model.relay?.host ?? "")&code=\(s.code)")
+                        ShareCodeView(text: "stillpost://pair?host=\(model.relay?.host ?? "")&code=\(s.code)")
                     }
                     if let req = pending {
                         HStack {

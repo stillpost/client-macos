@@ -245,7 +245,7 @@ struct OnboardingView: View {
                                     Text("On the device holding the account, choose Add a device, then Scan the new device's code — or type this code there.")
                                         .font(.caption).foregroundColor(theme.secondary)
                                     HStack(alignment: .top, spacing: 16) {
-                                        QRCodeView(text: "stillpost://pair?host=\(foundHost)&code=\(s.code)")
+                                        ShareCodeView(text: "stillpost://pair?host=\(foundHost)&code=\(s.code)")
                                         // The code is the point of this step:
                                         // it must not be cut to "…".
                                         Text(s.code)

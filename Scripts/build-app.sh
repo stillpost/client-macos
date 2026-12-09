@@ -30,15 +30,15 @@ swift build -c release
 APP=build/Stillpost.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-# The icon is the web client's own, resized into an icns once.
+# The icon comes from the protocol repo's logo assets (app-icon.svg, built by
+# protocol/assets/logo/build.py) and is rendered into an icns once. Delete
+# AppIcon.icns to regenerate it. Needs resvg for crisp small sizes.
 if [ ! -f AppIcon.icns ]; then
-  mkdir -p AppIcon.iconset
-  S=../client-web/public/icons/icon-512.png
-  for sz in 16 32 128 256 512; do sips -z $sz $sz "$S" --out AppIcon.iconset/icon_${sz}x${sz}.png >/dev/null; done
-  sips -z 32 32 "$S" --out AppIcon.iconset/icon_16x16@2x.png >/dev/null
-  sips -z 64 64 "$S" --out AppIcon.iconset/icon_32x32@2x.png >/dev/null
-  sips -z 256 256 "$S" --out AppIcon.iconset/icon_128x128@2x.png >/dev/null
-  sips -z 512 512 "$S" --out AppIcon.iconset/icon_256x256@2x.png >/dev/null
+  rm -rf AppIcon.iconset && mkdir AppIcon.iconset
+  L=../protocol/assets/logo
+  for spec in 16:icon_16x16 32:icon_16x16@2x 32:icon_32x32 64:icon_32x32@2x 128:icon_128x128 256:icon_128x128@2x 256:icon_256x256 512:icon_256x256@2x 512:icon_512x512 1024:icon_512x512@2x; do
+    resvg "$L/app-icon.svg" "AppIcon.iconset/${spec#*:}.png" -w "${spec%%:*}"
+  done
   iconutil -c icns AppIcon.iconset -o AppIcon.icns && rm -rf AppIcon.iconset
 fi
 cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
