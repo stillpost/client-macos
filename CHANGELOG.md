@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- App icon is a layered Icon Composer bundle (light, dark and tinted looks on macOS 26+), compiled by `build-app.sh`; the flat `.icns` remains the fallback.
+
 - New app icon and brand mark (from `protocol/assets/logo`; `AppIcon.icns`
   regenerated, `build-app.sh` renders it with resvg and signs with the
   Apple Development identity so the Keychain vault survives rebuilds).
