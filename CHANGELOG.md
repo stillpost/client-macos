@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- New app icon and brand mark (from `protocol/assets/logo`; `AppIcon.icns`
+  regenerated, `build-app.sh` renders it with resvg and signs with the
+  Apple Development identity so the Keychain vault survives rebuilds).
+- Stillcode: addresses and pairing links are shown as a Stillcode by
+  default with "Show QR instead"; the scanner reads both; identity
+  postmarks are Stillcode chips.
+
 - Capability 1 shows as `ACCOUNT_SYNC` (was `NOTE_TO_SELF_SYNC`): the relay
   slot holds the account's encrypted container, not just your own letters.
 

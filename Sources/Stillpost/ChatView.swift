@@ -793,7 +793,7 @@ struct VerifySheet: View {
             Text("Compare safety codes").font(.headline).foregroundColor(theme.text)
             HStack(spacing: 14) {
                 VStack(spacing: 6) {
-                    PostmarkView(id: model.identity?.account_id ?? "", size: 64, dark: theme.isDark)
+                    PostmarkView(id: model.identity?.account_id ?? "", size: 64, dark: theme.isDark, isSelf: true)
                     Text("You").font(.caption).foregroundColor(theme.secondary)
                 }
                 DashedLink(theme: theme)
