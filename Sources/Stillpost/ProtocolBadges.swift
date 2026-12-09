@@ -16,7 +16,7 @@ enum ProtocolRegistry {
     ]
 
     /// Capability codes this client implements. Grows as slices land.
-    static let clientCapabilities: [Int] = [2]
+    static let clientCapabilities: [Int] = [1, 2]
 
     static func name(_ code: Int) -> String {
         names[code] ?? "capability \(code)"

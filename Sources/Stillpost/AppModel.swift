@@ -23,6 +23,9 @@ enum Op {
     static let deviceAdd = 19
     /// SPT/1.1 §5.1: publish the complete root-signed manifest set.
     static let manifestUpdate = 22
+    /// SPT/1.1 §8: Note-to-Self sync slot (the backup container).
+    static let syncPut = 23
+    static let syncGet = 24
     static let pairingRespond = 20
     static let accountDelete = 21
 }
@@ -136,7 +139,7 @@ final class AppModel {
         vault.save()
     }
 
-    private var relayIndex: Int { vault.relays.indices.first ?? 0 }
+    var relayIndex: Int { vault.relays.indices.first ?? 0 }
 
     // MARK: Messaging
 
@@ -727,6 +730,7 @@ final class AppModel {
         }
         await healOwnPrekeys()
         await ensureFreshManifest()
+        await syncContainer()
         return items.count
     }
 

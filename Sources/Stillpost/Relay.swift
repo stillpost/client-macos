@@ -55,6 +55,9 @@ struct Account: Codable {
     /// Watermark for device mirror backfill (§15.9): the last sync-req
     /// asked siblings for everything after this point.
     var mirrorSince: Int?
+    /// SPT/1.1 §8: the last generation stored in this account's sync slot;
+    /// the next write is this + 1.
+    var syncGen: Int?
     /// The account's published profile on THIS relay, adopted from the
     /// directory (sequence-gated, §31): whichever device published last
     /// wins, and every device converges on the sweep. Per-relay, because
@@ -88,12 +91,17 @@ enum RelayError: Error, LocalizedError {
     case unreachable(String)
     case transport(String)
     case status(String, String)
+    /// A refused control op whose body carries structured detail
+    /// (SPT/1.1 §8.7: the REGISTER tombstone refusal discloses the
+    /// minimum acceptable manifest epoch).
+    case statusDetail(String, [String: Any])
 
     var errorDescription: String? {
         switch self {
         case let .unreachable(m): return m
         case let .transport(m): return m
         case let .status(name, m): return m.isEmpty ? name : m
+        case let .statusDetail(name, _): return name
         }
     }
 }
@@ -220,6 +228,9 @@ enum RelayTransport {
         }
         if status != 0 {
             let name = out["status_name"] as? String ?? "STATUS_\(status)"
+            if let body = out["body"] as? [String: Any], !body.isEmpty {
+                throw RelayError.statusDetail(name, body)
+            }
             throw RelayError.status(name, "")
         }
         return out["body"] as? [String: Any] ?? [:]

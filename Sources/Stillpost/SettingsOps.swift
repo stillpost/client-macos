@@ -102,6 +102,137 @@ extension AppModel {
         _ = try? await manifestUpdate()
     }
 
+    // MARK: Note-to-Self sync (SPT/1.1 §8)
+
+    private static var containerSyncedAt: [String: Int] = [:]
+
+    /// §8.6: refresh the account's sync slot with a fresh container
+    /// snapshot, debounced to at most one write per 60 s and only when the
+    /// relay advertises NOTE_TO_SELF_SYNC (capability 1). Never fatal: a
+    /// failed write just means the recovery point stays one step older.
+    func syncContainer() async {
+        guard let relay = relay, let ident = identity, relay.account != nil,
+              (relay.info.capabilities ?? []).contains(1) else { return }
+        let nowSec = Int(Date().timeIntervalSince1970)
+        if nowSec - (Self.containerSyncedAt[relay.id] ?? 0) < 60 { return }
+        Self.containerSyncedAt[relay.id] = nowSec
+        do {
+            let payload = try Backup.payload(vault)
+            let gen = (relay.account?.syncGen ?? 0) + 1
+            let idx = vault.relays.indices.first ?? 0
+            vault.relays[idx].account?.syncGen = try await putContainer(relay, ident, gen, payload)
+            vault.save()
+        } catch {
+            /* the next fetch retries; recovery falls back to a manual import */
+        }
+    }
+
+    /// One SYNC_PUT with the §8.4 rebase: on SYNC_CONFLICT, fetch the
+    /// current generation, write at the next free one, and retry once.
+    private func putContainer(_ relay: Relay, _ id: Identity, _ gen: Int, _ payload: [String: Any]) async throws -> Int {
+        do {
+            return try await syncPut(relay, id, gen, payload)
+        } catch RelayError.statusDetail("SYNC_CONFLICT", _) {
+            let got = try await RelayTransport.control(id, relay.info, relay.url, Op.syncGet, [:])
+            let current = got["generation"] as? Int ?? 0
+            return try await syncPut(relay, id, current + 1, payload)
+        }
+    }
+
+    private func syncPut(_ relay: Relay, _ id: Identity, _ gen: Int, _ payload: [String: Any]) async throws -> Int {
+        let out = try Core.callObject("backup_write", [
+            "profile": 1,
+            "seed": id.root_seed,
+            "payload": payload,
+            "now": Int(Date().timeIntervalSince1970),
+            "generation": gen,
+        ])
+        guard let container = out["container"] as? String else {
+            throw RelayError.unreachable("The core returned a malformed container.")
+        }
+        let res = try await RelayTransport.control(id, relay.info, relay.url, Op.syncPut, [
+            "generation": gen,
+            "blob": container,
+        ])
+        return res["generation"] as? Int ?? gen
+    }
+
+    /// §8.7 fresh-install recovery: the 24-word phrase plus the relay the
+    /// user just added. Derives the root seed from the phrase, joins the
+    /// account as a new device (retrying at the tombstone-disclosed
+    /// minimum epoch), pulls the container from the sync slot, and
+    /// restores contacts and settings. An empty or unreadable slot still
+    /// leaves a working account (identity + username from the root).
+    func recoverAccount(phrase rawPhrase: String) async throws -> (username: String, restored: Bool) {
+        guard let relay = relay else { throw RelayError.unreachable("No relay trusted yet.") }
+        let words = rawPhrase.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .components(separatedBy: CharacterSet.whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+        guard words.count == 24 else {
+            throw RelayError.unreachable("A recovery phrase is 24 words.")
+        }
+        let seedOut = try Core.callObject("backup_seed_from_phrase", ["phrase": words.joined(separator: " ")])
+        guard let seed = seedOut["seed"] as? String else {
+            throw RelayError.unreachable("That phrase does not parse.")
+        }
+        let idOut = try Core.callObject("device_identity", ["root_seed": seed])
+        let ident = try JSONDecoder().decode(Identity.self, from: JSONSerialization.data(withJSONObject: idOut))
+        vault.identity = ident
+        var records: [String] = []
+        var keep: [Prekey] = []
+        for _ in 0..<PREKEY_TARGET {
+            let p = try Core.callObject("new_prekey", ["identity": idOut, "now": Int(Date().timeIntervalSince1970), "ttl": PREKEY_TTL])
+            keep.append(Prekey(seed: p["seed"] as? String ?? "", ski: p["ski"] as? String ?? "", expires_at: p["expires_at"] as? Int ?? 0))
+            records.append(p["record"] as? String ?? "")
+        }
+        var manifest = try Core.callObject("manifest", ["identity": idOut, "now": Int(Date().timeIntervalSince1970)])["manifest"] as? String ?? ""
+        var username = ""
+        for attempt in 0..<2 {
+            do {
+                let reg = try await RelayTransport.control(ident, relay.info, relay.url, Op.register, [
+                    "manifest": manifest,
+                    "prekeys": records,
+                ])
+                guard let regAccount = reg["account_id"] as? String, regAccount == ident.account_id else {
+                    throw RelayError.unreachable("The relay registered a different account than this device holds. Aborted.")
+                }
+                username = reg["username"] as? String ?? ""
+                break
+            } catch let e as RelayError {
+                if case let .statusDetail(_, body) = e, attempt == 0,
+                   let minEpoch = body["min_epoch"] as? Int, minEpoch > 1 {
+                    // The tombstone refusal disclosed the minimum epoch; retry there.
+                    manifest = try Core.callObject("manifest", ["identity": idOut, "now": Int(Date().timeIntervalSince1970), "epoch": minEpoch])["manifest"] as? String ?? ""
+                    continue
+                }
+                vault.identity = nil
+                throw e
+            }
+        }
+        vault.relays[relayIndex].account = Account(username: username, prekeys: keep, createdAt: Int(Date().timeIntervalSince1970), manifest: manifest)
+        vault.relays[relayIndex].account?.syncGen = 0
+        vault.save()
+        var restored = false
+        do {
+            let got = try await RelayTransport.control(ident, relay.info, relay.url, Op.syncGet, [:])
+            vault.relays[relayIndex].account?.syncGen = got["generation"] as? Int ?? 0
+            if let blob = got["blob"] as? String,
+               let opened = try? Core.callObject("backup_open", ["container": blob, "seed": seed]),
+               let payload = opened["payload"] as? [String: Any] {
+                // Merge keeps the relays and this fresh device's empty
+                // contact list while adopting the container's contacts.
+                vault = Backup.apply(payload, mode: "merge", to: vault)
+                vault.identity = ident
+                vault.save()
+                restored = true
+            }
+        } catch {
+            /* bare account: identity and username still recovered (§8.7) */
+        }
+        return (username, restored)
+    }
+
     /// Publishes a profile: signed by the account root (§31), sequence
     /// advanced past whatever the relay currently holds.
     /// Publishes the profile, optionally with a new avatar. `avatar` is

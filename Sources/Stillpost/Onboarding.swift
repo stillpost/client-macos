@@ -148,6 +148,42 @@ struct OnboardingView: View {
                             }
                         }
                         Divider().background(theme.secondary.opacity(0.3))
+                        // SPT/1.1 §8.7: fresh-install recovery. The phrase
+                        // plus this relay brings the account back, contacts
+                        // included when the relay offers the sync slot.
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Lost every device?").font(.headline).foregroundColor(theme.text)
+                            Text("Enter the 24-word recovery phrase you saved when the account was created. Your keys are rebuilt from it on this Mac; nothing is sent until you continue.")
+                                .font(.caption).foregroundColor(theme.secondary)
+                            TextField("Recovery phrase", text: $recoverPhrase, prompt: Text("24 words, separated by spaces"))
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundColor(theme.text)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(theme.field)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                .autocorrectionDisabled()
+                            if !recoverNote.isEmpty {
+                                Text(recoverNote).font(.caption).foregroundColor(theme.secondary)
+                            }
+                            HStack {
+                                Button {
+                                    Task { await recover() }
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        if recovering { ProgressView().controlSize(.small).tint(.white) }
+                                        Text(recovering ? "Recovering…" : "Recover")
+                                    }
+                                    .foregroundColor(.white)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(theme.accent)
+                                .foregroundColor(.white)
+                                .disabled(busy || recovering || recoverPhrase.split(separator: " ").count != 24)
+                            }
+                        }
+                        Divider().background(theme.secondary.opacity(0.3))
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Already have an account?").font(.headline).foregroundColor(theme.text)
                             Text("Open Stillpost on a device that holds it, go to Settings → Devices → Add a device, and type the code it shows. A Mac shows its own QR once it holds an account — phones do the scanning.")
@@ -263,6 +299,29 @@ struct OnboardingView: View {
     }
 
     @State private var pendingProbe: AppModel.LinkProbe?
+    @State private var recoverPhrase = ""
+    @State private var recovering = false
+    @State private var recoverNote = ""
+
+    /// SPT/1.1 §8.7: trust the relay, then recover the account from the
+    /// phrase. The relay is added only after the fingerprint step, so the
+    /// trust ceremony is unchanged.
+    private func recover() async {
+        recovering = true
+        error = ""
+        recoverNote = ""
+        do {
+            try await model.addRelay(host: foundHost)
+            let res = try await model.recoverAccount(phrase: recoverPhrase)
+            recoverNote = res.restored
+                ? "Recovered @\(res.username) with your contacts and settings."
+                : "Recovered @\(res.username). This account's sync slot held nothing, so contacts start empty — import a backup file from Settings."
+        } catch let err {
+            error = errorText(err)
+            model.forgetUnclaimedRelay(host: foundHost)
+        }
+        recovering = false
+    }
 
     private func linkTyped() async {
         busy = true; error = ""; linking = true
