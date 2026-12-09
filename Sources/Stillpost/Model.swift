@@ -110,6 +110,11 @@ struct Vault: Codable {
     /// Transient, never persisted (excluded from CodingKeys): set by load()
     /// when the stored ladder is newer than this build understands.
     var blockedByNewerState = false
+    /// Transient, never persisted: set by load() when the Keychain refused
+    /// access to the vault. The app must then refuse to open AND refuse to
+    /// save — writing an empty vault over an unreadable one destroys the
+    /// account (this happened once after an ad-hoc rebuild).
+    var keychainRefused: String?
     /// Where this vault persists. Tests and smoke runs point this at a
     /// temp directory so they can never touch a real user's vault.
     var dir: URL? = Vault.defaultDir()
@@ -129,31 +134,62 @@ struct Vault: Codable {
     }
 
     static func load() -> Vault {
-        let v = Vault()
+        var v = Vault()
         // Tests and smoke runs point dir at a temp directory; those stay on
         // plain files so they can never touch a real user's Keychain.
         if let dir = v.dir, dir != Vault.defaultDir() {
             guard let data = try? Data(contentsOf: dir.appendingPathComponent("vault.json"), options: .mappedIfSafe),
                   var loaded = try? JSONDecoder().decode(Vault.self, from: data) else { return v }
             Self.dropResidue(&loaded)
+            Self.mergeDuplicateRelays(&loaded)
             Self.stateCheck(&loaded)
             return loaded
         }
         // The vault lives in the Keychain; a leftover plaintext vault.json
         // from before the migration is imported once and then removed.
-        if let data = KeychainVault.read(), var loaded = try? JSONDecoder().decode(Vault.self, from: data) {
+        switch KeychainVault.read() {
+        case .data(let data):
+            guard var loaded = try? JSONDecoder().decode(Vault.self, from: data) else {
+                v.keychainRefused = "Stillpost found its vault in the Keychain but could not read it. It will not overwrite it. Restore from a backup or another device."
+                return v
+            }
             Self.dropResidue(&loaded)
+            Self.mergeDuplicateRelays(&loaded)
             Self.stateCheck(&loaded)
             return loaded
+        case .refused(let status):
+            v.keychainRefused = "macOS refused Stillpost access to its Keychain vault (error \(status)). The app will not overwrite it. Open the build that created it, or restore from a backup."
+            return v
+        case .notFound:
+            break
         }
         guard let dir = v.dir,
               let data = try? Data(contentsOf: dir.appendingPathComponent("vault.json"), options: .mappedIfSafe),
               var loaded = try? JSONDecoder().decode(Vault.self, from: data) else { return v }
         Self.dropResidue(&loaded)
+        Self.mergeDuplicateRelays(&loaded)
         Self.stateCheck(&loaded)
         let migrated = loaded
         migrated.save()
         return migrated
+    }
+
+    /// One record per pinned relay identity. Older builds appended a new
+    /// entry every time the same relay was trusted again, so a vault can
+    /// hold the same relay twice (the Relays pane showed it twice). Keep
+    /// the record that carries the account; heal on every load.
+    private static func mergeDuplicateRelays(_ loaded: inout Vault) {
+        var firstIndex: [String: Int] = [:]
+        var out: [Relay] = []
+        for r in loaded.relays {
+            if let i = firstIndex[r.id] {
+                if out[i].account == nil && r.account != nil { out[i] = r }
+                continue
+            }
+            firstIndex[r.id] = out.count
+            out.append(r)
+        }
+        loaded.relays = out
     }
 
     /// SPT/1.1 §3.1/§3.3: vaults from the future refuse to open. The flag is
@@ -190,6 +226,9 @@ struct Vault: Codable {
 
     func save() {
         guard let dir else { return }
+        // Never overwrite a vault this build could not read: that is how a
+        // rebuild with a new signature once destroyed a real account.
+        if keychainRefused != nil { return }
         // Temp-dir vaults (tests, smoke) stay on plain files.
         if dir != Vault.defaultDir() {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

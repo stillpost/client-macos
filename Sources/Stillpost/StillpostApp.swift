@@ -11,17 +11,42 @@ import SPCore
 /// dock click after the window is closed re-shows it instead of leaving
 /// a running app with nothing to activate.
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Task { @MainActor in Notifier.shared.start() }
+    }
+
     func applicationShouldHandleReopen(_ application: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag {
-            // SwiftUI keeps the closed window alive (never released);
-            // bring the main window back to front.
-            if let win = application.windows.first(where: { $0.contentViewController != nil }) {
-                win.setIsVisible(true)
-                win.makeKeyAndOrderFront(nil)
-            }
-            application.activate(ignoringOtherApps: false)
-        }
+        if !flag { Self.showMainWindow() }
         return true
+    }
+
+    /// Brings the main window back: an existing (hidden, miniaturised or
+    /// closed-but-retained) window first; if SwiftUI released it on close,
+    /// ask the WindowGroup for a fresh one. Either way the app activates,
+    /// so a Dock click always ends with a window in front.
+    /// Set by the scene: opens a fresh main window.
+    @MainActor static var openMain: (() -> Void)?
+
+    @MainActor static func showMainWindow() {
+        NSApp.setActivationPolicy(.regular)
+        // The window SwiftUI keeps after the close button is an inert shell
+        // (canBecomeMain = false), so showing it does nothing. Use a real
+        // window if one exists; otherwise ask the scene for a new one.
+        if let win = NSApp.windows.first(where: { !($0 is NSPanel) && $0.canBecomeMain }) {
+            if win.isMiniaturized { win.deminiaturize(nil) }
+            win.makeKeyAndOrderFront(nil)
+        } else if let open = openMain {
+            open()
+        }
+        NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+/// Hands the scene's openWindow action to the AppDelegate.
+private struct OpenMainHook: ViewModifier {
+    @Environment(\.openWindow) private var openWindow
+    func body(content: Content) -> some View {
+        content.onAppear { AppDelegate.openMain = { openWindow(id: "main") } }
     }
 }
 
@@ -29,9 +54,10 @@ struct StillpostApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        WindowGroup("Stillpost") {
+        WindowGroup("Stillpost", id: "main") {
             RootView(model: appModel)
                 .frame(minWidth: 760, minHeight: 520)
+                .modifier(OpenMainHook())
                 .onOpenURL { appModel.acceptPairLink($0); appModel.acceptAddressLink($0) }
         }
         .defaultSize(width: 1180, height: 780)
