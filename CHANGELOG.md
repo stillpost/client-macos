@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Capability 1 shows as `ACCOUNT_SYNC` (was `NOTE_TO_SELF_SYNC`): the relay
+  slot holds the account's encrypted container, not just your own letters.
+
 - §7 last-resort delivery: every device publishes one flagged prekey (24 h
   validity, rotated at half-life, rotated-out keys retained for the
   letters' window), never consumes it on open, and shows the receiver-side

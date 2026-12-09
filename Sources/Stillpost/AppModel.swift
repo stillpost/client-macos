@@ -23,7 +23,7 @@ enum Op {
     static let deviceAdd = 19
     /// SPT/1.1 §5.1: publish the complete root-signed manifest set.
     static let manifestUpdate = 22
-    /// SPT/1.1 §8: Note-to-Self sync slot (the backup container).
+    /// SPT/1.1 §8: account sync slot (the backup container).
     static let syncPut = 23
     static let syncGet = 24
     /// SPT/1.1 §12.2: report transfer-storage usage and quota.

@@ -102,13 +102,13 @@ extension AppModel {
         _ = try? await manifestUpdate()
     }
 
-    // MARK: Note-to-Self sync (SPT/1.1 §8)
+    // MARK: account sync (SPT/1.1 §8)
 
     private static var containerSyncedAt: [String: Int] = [:]
 
     /// §8.6: refresh the account's sync slot with a fresh container
     /// snapshot, debounced to at most one write per 60 s and only when the
-    /// relay advertises NOTE_TO_SELF_SYNC (capability 1). Never fatal: a
+    /// relay advertises ACCOUNT_SYNC (capability 1). Never fatal: a
     /// failed write just means the recovery point stays one step older.
     func syncContainer() async {
         guard let relay = relay, let ident = identity, relay.account != nil,

@@ -13,7 +13,7 @@ enum ProtocolRegistry {
 
     /// Capability codes assigned by SPECIFICATION-1.1 §2.1 (Appendix A.6).
     static let names: [Int: String] = [
-        1: "NOTE_TO_SELF_SYNC",
+        1: "ACCOUNT_SYNC",
         2: "DEVICE_REVOCATION",
         3: "PRIMARY_RELAY",
     ]
