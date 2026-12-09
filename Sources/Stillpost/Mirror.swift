@@ -33,6 +33,13 @@ struct MirrorPayload: Codable {
     var items: [MirrorItem]?
     var since: Int?
     var at: Int?
+    /// A whole account's read watermarks, sent with a backfill.
+    var reads: [MirrorRead]?
+}
+
+struct MirrorRead: Codable {
+    var conv: String // contact account id
+    var at: Int
 }
 
 extension AppModel {
@@ -133,15 +140,34 @@ extension AppModel {
 
     /// Answers a sibling's sync request with this device's letters since
     /// the given point, oldest first, in bounded batches.
+    /// How far this device knows the account has read a conversation. An
+    /// older vault has no watermark: derive it from the unread count.
+    func readWatermark(_ conv: Conversation) -> Int {
+        if let r = conv.readUntil, r > 0 { return r }
+        guard let last = conv.messages.last else { return 0 }
+        let unread = conv.unread ?? 0
+        if unread == 0 { return last.at }
+        let them = conv.messages.filter { $0.from != "me" }
+        guard let first = them.dropFirst(max(0, them.count - unread)).first else { return 0 }
+        return first.at - 1
+    }
+
     func serveSyncReq(since: Int) async {
         guard let relay = relay else { return }
         var items: [MirrorItem] = []
+        var reads: [MirrorRead] = []
+        var full = false
         for conv in vault.conversations.values.sorted(by: { $0.updatedAt < $1.updatedAt }) {
-            guard conv.relayId == relay.id else { continue }
+            guard conv.relayId == relay.id, conv.groupId == nil else { continue }
             guard let contact = vault.contacts[conv.contactId] else { continue }
+            // how far this account has read it, so the new device does not
+            // show every backfilled letter as unread
+            let at = readWatermark(conv)
+            if at > 0 { reads.append(MirrorRead(conv: contact.accountId, at: at)) }
+            if full { continue }
             for m in conv.messages {
                 if m.at <= since || m.state == "sending" || m.state == "failed" { continue }
-                if items.count >= Self.mirrorBackfillCap { return }
+                if items.count >= Self.mirrorBackfillCap { full = true; break }
                 items.append(MirrorItem(conv: contact.accountId, root: contact.rootSpki,
                                         username: contact.username,
                                         message: MirrorMessage(id: m.id,
@@ -153,6 +179,27 @@ extension AppModel {
         items.sort { ($0.message.at ?? 0) < ($1.message.at ?? 0) }
         for i in stride(from: 0, to: items.count, by: Self.mirrorBatch) {
             await mirror(MirrorPayload(kind: "batch", items: Array(items[i..<min(i + Self.mirrorBatch, items.count)])))
+        }
+        for i in stride(from: 0, to: reads.count, by: 100) {
+            await mirror(MirrorPayload(kind: "read", reads: Array(reads[i..<min(i + 100, reads.count)])))
+        }
+    }
+
+    /// A sibling read this conversation up to `at`: raise the watermark and
+    /// recount, so the result is right whichever of the letters and the
+    /// watermark arrives first. The account's own letters up to there get
+    /// their ticks even when a wire receipt was missed.
+    private func applyReadMark(accountId: String, at: Int) {
+        let now = Int(Date().timeIntervalSince1970)
+        for (addr, var conv) in vault.conversations {
+            guard let contact = vault.contacts[addr], contact.accountId == accountId else { continue }
+            for i in conv.messages.indices where conv.messages[i].from == "me" && conv.messages[i].at <= at && conv.messages[i].readAt == nil {
+                conv.messages[i].readAt = now
+            }
+            conv.readUntil = max(conv.readUntil ?? 0, at)
+            let unread = conv.messages.filter { $0.from != "me" && $0.at > (conv.readUntil ?? 0) }.count
+            conv.unread = unread > 0 ? unread : nil
+            vault.conversations[addr] = conv
         }
     }
 
@@ -170,24 +217,9 @@ extension AppModel {
         case "sync-req":
             await serveSyncReq(since: p.since ?? 0)
         case "read":
-            // A sibling's read state, syncing unread across devices
-            // (§15.9): the sibling read this conversation up to `at`.
-            // Clear the badge and mark this account's own letters read
-            // past that point - the ticks say what is true even when a
-            // wire receipt was missed.
-            if let convId = p.conv, let at = p.at {
-                let now = Int(Date().timeIntervalSince1970)
-                for (addr, var conv) in vault.conversations {
-                    guard let contact = vault.contacts[addr], contact.accountId == convId,
-                          let last = conv.messages.last, last.at <= at else { continue }
-                    for i in conv.messages.indices where conv.messages[i].from == "me" && conv.messages[i].at <= at && conv.messages[i].readAt == nil {
-                        conv.messages[i].readAt = now
-                    }
-                    conv.unread = nil
-                    conv.readUntil = max(conv.readUntil ?? 0, at)
-                    vault.conversations[addr] = conv
-                }
-            }
+            // A sibling's read state, syncing unread across devices (§15.9).
+            if let convId = p.conv, let at = p.at { applyReadMark(accountId: convId, at: at) }
+            for r in p.reads ?? [] { applyReadMark(accountId: r.conv, at: r.at) }
         default:
             break
         }
