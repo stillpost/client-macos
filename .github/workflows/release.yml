@@ -67,12 +67,25 @@ jobs:
           done
           curl -fsS http://127.0.0.1:8443/descriptor > /dev/null
       - name: Build Stillpost.app
-        run: cd client-macos && SP_VERSION=${{ github.ref_name }} ./Scripts/build-app.sh 127.0.0.1:8443
+        run: cd client-macos && SP_VERSION=${GITHUB_REF_NAME#v} ./Scripts/build-app.sh 127.0.0.1:8443
       - name: Bundle
-        run: cd client-macos && ditto -c -k --sequesterRsrc --keepParent build/Stillpost.app "Stillpost-${{ github.ref_name }}.zip"
+        run: |-
+          cd client-macos
+          ditto -c -k --sequesterRsrc --keepParent build/Stillpost.app "Stillpost-${{ github.ref_name }}.zip"
+          shasum -a 256 "Stillpost-${{ github.ref_name }}.zip" > "Stillpost-${{ github.ref_name }}.zip.sha256"
+      - name: Disk image
+        run: |-
+          cd client-macos
+          hdiutil create -volname Stillpost -srcfolder build/Stillpost.app \
+            -ov -format UDZO "Stillpost-${{ github.ref_name }}.dmg"
+          shasum -a 256 "Stillpost-${{ github.ref_name }}.dmg" > "Stillpost-${{ github.ref_name }}.dmg.sha256"
       - name: Upload to the release
         if: ${{ !inputs.dry_run }}
         uses: softprops/action-gh-release@v2
         with:
-          files: client-macos/Stillpost-*.zip
+          files: |
+            client-macos/Stillpost-*.zip
+            client-macos/Stillpost-*.dmg
+            client-macos/Stillpost-*.dmg.sha256
+            client-macos/Stillpost-*.zip.sha256
           generate_release_notes: true
