@@ -30,4 +30,4 @@ jobs:
               range="$before..${{ github.sha }}"
             fi
           fi
-          scripts/lint-commits.sh "$range"
+          Scripts/lint-commits.sh "$range"
