@@ -226,8 +226,9 @@ struct ShareCodeView: View {
     var body: some View {
         VStack(spacing: 8) {
             if let p = payload, mode != "qr" {
-                StillcodeView(kind: p.kind, data: p.data, size: size)
-                    .padding(8)
+                StillcodeView(kind: p.kind, data: p.data, ring: Color(red: 0x23/255, green: 0x27/255, blue: 0x46/255), size: size)
+                    .padding(12)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
                     .accessibilityLabel("Stillcode")
             } else {
                 QRCodeView(text: text, size: size)
