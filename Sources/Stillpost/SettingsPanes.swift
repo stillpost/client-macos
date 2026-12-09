@@ -764,6 +764,12 @@ struct RelayPane: View {
             kv("Descriptor fingerprint", relay.info.root_fingerprint, theme)
             Text("Protocol").font(.caption).foregroundColor(theme.secondary)
             ProtocolBadges(capabilities: relay.info.capabilities, theme: theme)
+            // SPT/1.1 §12.2: transfer-storage usage, probed via QUOTA_GET.
+            if let q = relay.quota {
+                kv("Attachment storage", q.quota > 0
+                    ? "\(Self.bytes(q.used)) of \(Self.bytes(q.quota))"
+                    : "\(Self.bytes(q.used)) (no limit)", theme)
+            }
             if let broken = relay.brokenPin {
                 Text(broken).font(.caption).foregroundColor(.red)
             }
@@ -771,6 +777,14 @@ struct RelayPane: View {
         .padding(12)
         .background(theme.field)
         .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    /// Byte formatting for the §12.2 quota row.
+    static func bytes(_ n: Int) -> String {
+        let f = ByteCountFormatter()
+        f.allowedUnits = [.useKB, .useMB, .useGB, .useTB]
+        f.countStyle = .binary
+        return f.string(fromByteCount: Int64(n))
     }
 
     /// Danger zone: forgetting a relay is device-side only - the account

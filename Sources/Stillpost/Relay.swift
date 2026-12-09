@@ -41,6 +41,18 @@ struct Relay: Codable {
     /// a broken pin. The relay is refused until the user re-adds it.
     var brokenPin: String?
     var isBroken: Bool { brokenPin != nil }
+    /// SPT/1.1 §12.1: the relay's stream resume token, opaque; carried on
+    /// the next reconnect. Stale tokens are harmless (degrade-never-error).
+    var resumeToken: String?
+    /// SPT/1.1 §12.2: transfer-storage usage probed via QUOTA_GET;
+    /// nil until a successful probe.
+    var quota: QuotaUsage?
+}
+
+/// SPT/1.1 §12.2: the QUOTA_GET answer. quota == 0 means unlimited.
+struct QuotaUsage: Codable {
+    var used: Int
+    var quota: Int
 }
 
 /// A published avatar reference: the bytes live on the relay, keyed by

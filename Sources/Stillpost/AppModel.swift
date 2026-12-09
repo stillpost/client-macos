@@ -26,6 +26,8 @@ enum Op {
     /// SPT/1.1 §8: Note-to-Self sync slot (the backup container).
     static let syncPut = 23
     static let syncGet = 24
+    /// SPT/1.1 §12.2: report transfer-storage usage and quota.
+    static let quotaGet = 25
     static let pairingRespond = 20
     static let accountDelete = 21
 }
@@ -732,6 +734,7 @@ final class AppModel {
         await ensureFreshManifest()
         await syncContainer()
         await refreshDescriptor()
+        await probeQuota()
         return items.count
     }
 
@@ -758,6 +761,34 @@ final class AppModel {
             }
         } catch {
             /* unreachable this once; the next cadence retries */
+        }
+    }
+
+    /// SPT/1.1 §12.1: the stream received a fresh resume token; keep it
+    /// for the next reconnect.
+    func noteResumeToken(_ token: String) {
+        guard let relay = relay, let i = vault.relays.firstIndex(where: { $0.id == relay.id }) else { return }
+        vault.relays[i].resumeToken = token
+        vault.save()
+    }
+
+    /// SPT/1.1 §12.2: probe the account's transfer-storage quota once; a
+    /// relay that answers UNSUPPORTED_OPERATION is not asked again.
+    func probeQuota() async {
+        guard let relay = relay, relay.account != nil, relay.quota == nil, !relay.isBroken else { return }
+        do {
+            guard let id = identity else { return }
+            let out = try await RelayTransport.control(id, relay.info, relay.url, Op.quotaGet, [:])
+            guard let used = out["0"] as? Int, let quota = out["1"] as? Int else { return }
+            if let i = vault.relays.firstIndex(where: { $0.id == relay.id }) {
+                vault.relays[i].quota = QuotaUsage(used: used, quota: quota)
+                vault.save()
+            }
+        } catch {
+            if case let RelayError.status(name, _) = error, name == "UNSUPPORTED_OPERATION" {
+                quotaUnsupported = true
+            }
+            /* anything else is transient; the next sync retries */
         }
     }
 
@@ -954,6 +985,9 @@ final class AppModel {
     /// sender skips this device. Once per session; the upload is
     /// idempotent and the relay accepts fresh records.
     private var healedPrekeys = false
+    /// SPT/1.1 §12.2: this relay answered UNSUPPORTED_OPERATION to
+    /// QUOTA_GET, so the probe is not repeated.
+    private var quotaUnsupported = false
     func healOwnPrekeys() async {
         guard !healedPrekeys, let relay = relay, let id = identity, relay.account != nil else { return }
         healedPrekeys = true

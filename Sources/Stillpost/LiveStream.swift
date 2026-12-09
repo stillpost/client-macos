@@ -43,11 +43,17 @@ final class LiveStream: NSObject {
         Task {
             do {
                 guard let id = model.identity else { return }
+                // SPT/1.1 §12.1: present the relay's resume token on
+                // reconnect; a plain subscribe sends an empty body.
+                var subBody: [String: Any] = [:]
+                if let tok = relay.resumeToken, !tok.isEmpty {
+                    subBody["resume_token"] = tok
+                }
                 let req = try Core.callObject("control_request", [
                     "identity": JSONValue.of(id),
                     "relay": JSONValue.of(relay.info),
                     "op": Op.subscribe,
-                    "body": [String: Any](),
+                    "body": subBody,
                     "now": Int(Date().timeIntervalSince1970),
                 ])
                 guard let blob = req["blob"] as? String, let bytes = Data(hex: blob) else { return }
@@ -100,6 +106,10 @@ final class LiveStream: NSObject {
                 return
             }
             let body = out["body"] as? [String: Any] ?? [:]
+            // SPT/1.1 §12.1: keep the relay's fresh resume token opaquely.
+            if let rt = body["resume_token"] as? String, !rt.isEmpty {
+                model.noteResumeToken(rt)
+            }
             if ProcessInfo.processInfo.environment["SP_DEBUG"] != nil {
                 let n = (body["items"] as? [[String: Any]])?.count ?? -1
                 print("    [stream] items \(n)")
