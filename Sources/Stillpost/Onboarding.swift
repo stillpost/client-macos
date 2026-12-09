@@ -101,7 +101,7 @@ struct OnboardingView: View {
                         .fontDesign(.monospaced).font(.caption)
                         .foregroundColor(theme.text)
                         .textSelection(.enabled)
-                    ProtocolBadges(capabilities: foundCapabilities, showClient: true, theme: theme)
+                    ProtocolBadges(capabilities: foundCapabilities, theme: theme)
                     Text("Compare this with whoever runs the relay. Once you trust it, Stillpost refuses this address if it ever presents a different identity.")
                         .font(.caption).foregroundColor(theme.secondary)
                     if !linking {
@@ -155,15 +155,7 @@ struct OnboardingView: View {
                             Text("Lost every device?").font(.headline).foregroundColor(theme.text)
                             Text("Enter the 24-word recovery phrase you saved when the account was created. Your keys are rebuilt from it on this Mac; nothing is sent until you continue.")
                                 .font(.caption).foregroundColor(theme.secondary)
-                            TextField("Recovery phrase", text: $recoverPhrase, prompt: Text("24 words, separated by spaces"))
-                                .textFieldStyle(.plain)
-                                .font(.system(size: 12, design: .monospaced))
-                                .foregroundColor(theme.text)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(theme.field)
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                                .autocorrectionDisabled()
+                            PhraseBoxes(words: $recoverWords, focusedWord: $focusedWord, theme: theme)
                             if !recoverNote.isEmpty {
                                 Text(recoverNote).font(.caption).foregroundColor(theme.secondary)
                             }
@@ -180,7 +172,7 @@ struct OnboardingView: View {
                                 .buttonStyle(.borderedProminent)
                                 .tint(theme.accent)
                                 .foregroundColor(.white)
-                                .disabled(busy || recovering || recoverPhrase.split(separator: " ").count != 24)
+                                .disabled(busy || recovering || recoverWords.contains(where: { $0.isEmpty }))
                             }
                         }
                         Divider().background(theme.secondary.opacity(0.3))
@@ -299,7 +291,8 @@ struct OnboardingView: View {
     }
 
     @State private var pendingProbe: AppModel.LinkProbe?
-    @State private var recoverPhrase = ""
+    @State private var recoverWords: [String] = Array(repeating: "", count: 24)
+    @FocusState private var focusedWord: Int?
     @State private var recovering = false
     @State private var recoverNote = ""
 
@@ -312,7 +305,7 @@ struct OnboardingView: View {
         recoverNote = ""
         do {
             try await model.addRelay(host: foundHost)
-            let res = try await model.recoverAccount(phrase: recoverPhrase)
+            let res = try await model.recoverAccount(phrase: recoverWords.joined(separator: " "))
             recoverNote = res.restored
                 ? "Recovered @\(res.username) with your contacts and settings."
                 : "Recovered @\(res.username). This account's sync slot held nothing, so contacts start empty — import a backup file from Settings."
@@ -386,5 +379,65 @@ struct OnboardingView: View {
             return "Someone on this relay already has that handle. Pick another."
         }
         return e.localizedDescription
+    }
+}
+
+/// The recovery phrase, one word per box (§4.1): 24 monospace fields in a
+/// 6×4 grid. Space or a submitted word advances to the next box; pasting
+/// a whole phrase into any box distributes it across the boxes from
+/// there. Parsing matches the core: case-insensitive, whitespace split.
+struct PhraseBoxes: View {
+    @Binding var words: [String]
+    @FocusState.Binding var focusedWord: Int?
+    let theme: Theme
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 6) {
+            ForEach(0..<24, id: \.self) { i in
+                TextField(
+                    "",
+                    text: wordBinding(i),
+                    prompt: Text("\(i + 1)").font(.system(size: 9, design: .monospaced)).foregroundColor(theme.secondary)
+                )
+                .textFieldStyle(.plain)
+                .multilineTextAlignment(.center)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundColor(theme.text)
+                .padding(.vertical, 7)
+                .background(theme.field)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8).stroke(
+                        words[i].isEmpty ? theme.secondary.opacity(0.25) : Color.green.opacity(0.5),
+                        lineWidth: 1
+                    )
+                )
+                .focused($focusedWord, equals: i)
+                .onSubmit { focusedWord = min(i + 1, 23) }
+                .autocorrectionDisabled()
+            }
+        }
+    }
+
+    private func wordBinding(_ i: Int) -> Binding<String> {
+        Binding(
+            get: { i < words.count ? words[i] : "" },
+            set: { newValue in
+                let parts = newValue.lowercased()
+                    .components(separatedBy: CharacterSet.whitespacesAndNewlines)
+                    .filter { !$0.isEmpty }
+                let endsWithSpace = newValue.hasSuffix(" ") || newValue.hasSuffix("\t")
+                guard parts.count > 1 || (parts.count == 1 && endsWithSpace) else {
+                    if i < words.count { words[i] = newValue.lowercased() }
+                    return
+                }
+                var idx = i
+                for p in parts where idx < 24 {
+                    words[idx] = p
+                    idx += 1
+                }
+                focusedWord = min(idx, 23)
+            }
+        )
     }
 }

@@ -763,7 +763,7 @@ struct RelayPane: View {
             kv("Relay identity", relay.info.server_id, theme)
             kv("Descriptor fingerprint", relay.info.root_fingerprint, theme)
             Text("Protocol").font(.caption).foregroundColor(theme.secondary)
-            ProtocolBadges(capabilities: relay.info.capabilities, showClient: true, theme: theme)
+            ProtocolBadges(capabilities: relay.info.capabilities, theme: theme)
         }
         .padding(12)
         .background(theme.field)

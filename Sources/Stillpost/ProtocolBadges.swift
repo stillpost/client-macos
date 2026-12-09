@@ -22,42 +22,32 @@ enum ProtocolRegistry {
         names[code] ?? "capability \(code)"
     }
 
-    /// Relay badges: the wire identifier plus each advertised capability.
-    static func relayBadges(_ caps: [Int]?) -> [String] {
-        [wireID] + (caps ?? []).map(name)
-    }
-
-    /// What this client will use on a relay advertising `caps` (§2.4): the
-    /// intersection of the client's implemented capabilities and the set
-    /// the descriptor advertises. Empty means SPT/1 alone.
-    static func clientUses(_ caps: [Int]?) -> String {
-        let advertised = Set(caps ?? [])
-        let used = clientCapabilities.filter { advertised.contains($0) }
-        if used.isEmpty { return wireID }
-        return ([wireID] + used.map(name)).joined(separator: " · ")
+    /// The badge chips for a relay: the wire identifier plus one chip per
+    /// advertised capability, each carrying whether this client implements
+    /// it (§2.4 shown as icon and colour, never wording).
+    static func badgeChips(_ caps: [Int]?) -> [BadgeChip] {
+        var chips = [BadgeChip(id: 0, name: wireID, wire: true, used: true)]
+        for (i, c) in (caps ?? []).enumerated() {
+            chips.append(BadgeChip(id: i + 1, name: name(c), wire: false, used: clientCapabilities.contains(c)))
+        }
+        return chips
     }
 }
 
-/// The badge row: formal registry terms, monospaced pills.
+/// One pill in the badge row.
+struct BadgeChip: Identifiable {
+    let id: Int
+    let name: String
+    /// The wire identifier itself (no icon).
+    let wire: Bool
+    /// §2.3: the client implements this capability, so it will use it.
+    let used: Bool
+}
+
+/// The badge row: formal registry terms, monospaced pills; a green check
+/// marks what this client implements, a greyed cross what it does not.
 struct ProtocolBadges: View {
     let capabilities: [Int]?
-    var showClient = false
-    let theme: Theme
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            FlowBadges(badges: ProtocolRegistry.relayBadges(capabilities), theme: theme)
-            if showClient {
-                Text("This client will use: \(ProtocolRegistry.clientUses(capabilities))")
-                    .font(.caption)
-                    .foregroundColor(theme.secondary)
-            }
-        }
-    }
-}
-
-private struct FlowBadges: View {
-    let badges: [String]
     let theme: Theme
 
     var body: some View {
@@ -65,13 +55,25 @@ private struct FlowBadges: View {
         // row single-height in practice while staying safe on narrow panes.
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                ForEach(badges, id: \.self) { b in
-                    Text(b)
-                        .font(.caption.monospaced())
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
-                        .background(Capsule().stroke(theme.secondary.opacity(0.3), lineWidth: 1))
-                        .foregroundColor(theme.secondary)
+                ForEach(ProtocolRegistry.badgeChips(capabilities)) { chip in
+                    HStack(spacing: 4) {
+                        if !chip.wire {
+                            Image(systemName: chip.used ? "checkmark" : "xmark")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundColor(chip.used ? .green : theme.secondary)
+                        }
+                        Text(chip.name)
+                            .font(.caption.monospaced())
+                            .foregroundColor(chip.used || chip.wire ? theme.text : theme.secondary)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule().stroke(
+                            chip.used && !chip.wire ? Color.green.opacity(0.45) : theme.secondary.opacity(0.3),
+                            lineWidth: 1,
+                        )
+                    )
                 }
             }
         }
