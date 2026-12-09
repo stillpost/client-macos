@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- No changes yet.
+
+## 0.4.1 — 2026-12-10
+
+Stillcode scanning and read state that follows you, plus the Stillpost Protocol 1.1 slices for last-resort delivery, DNS discovery, padding and the primary relay.
+
+- Scanner: finds the code's ring first, crops and upscales it, averages
+  frames and shows read progress as a percentage with a growing green
+  border; it accepts as soon as the code is legible, and copes with tilted,
+  blurred, washed-out and glary frames.
+- Read state follows you: read positions travel with the history to a new
+  device and converge while devices are online, so adding a device no
+  longer shows every conversation as unread.
+- Your own chat is titled "You".
+- Stillcode: shown on a white card with dark ink; pairing links fit a
+  Stillcode (packed form).
+- Build: `build-app.sh` never ships a stale `Assets.car`; the release and CI
+  workflows install `resvg`, which renders the app icon.
+
 - App icon is a layered Icon Composer bundle (light, dark and tinted looks on macOS 26+), compiled by `build-app.sh`; the flat `.icns` remains the fallback.
 
 - New app icon and brand mark (from `protocol/assets/logo`; `AppIcon.icns`
