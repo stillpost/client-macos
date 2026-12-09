@@ -42,6 +42,22 @@ if [ ! -f AppIcon.icns ]; then
   iconutil -c icns AppIcon.iconset -o AppIcon.icns && rm -rf AppIcon.iconset
 fi
 cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# macOS 26+ draws the icon itself (light, dark and tinted looks) from the
+# layered Icon Composer bundle; the flat .icns above stays as the fallback
+# for older systems. The layer artwork lives with the logo.
+ICON=../protocol/assets/logo/Stillpost.icon
+ICON_KEYS=""
+if [ -d "$ICON" ] && xcrun --find actool >/dev/null 2>&1; then
+  ICTMP=$(mktemp -d)
+  # actool's icon export fails on some volumes; compile from a local copy.
+  cp -R "$ICON" "$ICTMP/Stillpost.icon" && mkdir -p "$ICTMP/out"
+  if (cd "$ICTMP" && xcrun actool Stillpost.icon --compile "$ICTMP/out" --platform macosx --minimum-deployment-target 14.0 \
+       --app-icon Stillpost --output-partial-info-plist "$ICTMP/p.plist") >/dev/null 2>&1 && [ -f "$ICTMP/out/Assets.car" ]; then
+    cp "$ICTMP/out/Assets.car" "$APP/Contents/Resources/Assets.car"
+    ICON_KEYS="<key>CFBundleIconName</key><string>Stillpost</string>"
+  fi
+  rm -rf "$ICTMP"
+fi
 BIN=$(swift build -c release --show-bin-path)
 cp "$BIN/Stillpost" "$APP/Contents/MacOS/Stillpost"
 
@@ -68,6 +84,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
          Finder shows the generic app icon. The value is the file name
          without the .icns extension. -->
     <key>CFBundleIconFile</key><string>AppIcon</string>
+    ${ICON_KEYS}
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHumanReadableCopyright</key><string>Apache License 2.0</string>
     <key>CFBundleURLTypes</key>
